@@ -73,7 +73,7 @@ spec-council check examples/rate-limiter-spec.md --diff examples/rate-limiter.di
 > **Changes the spec did not ask for**
 > - Touches a non-goal: Billing for extra requests. (`app/ratelimit.py`)
 
-What gets checked, when you pass no source flag: uncommitted work first (tracked edits and new files that were never `git add`-ed; the spec file and spec-council's own `runs/` reports are left out), otherwise the current branch compared with `origin/main` or `main`. To choose yourself, pass `--worktree`, `--base REF` or `--diff FILE` (`-` reads stdin). The first line on stderr says which one ran.
+What gets checked, when you pass no source flag: on a branch, **everything done since it left `main`/`master`**, committed or not, including new files that were never `git add`-ed. On `main` itself, the uncommitted work. The spec file and spec-council's own `runs/` reports are always left out. To choose yourself, pass `--worktree` (uncommitted only), `--base REF` (commits since REF) or `--diff FILE` (`-` reads stdin). The first line on stderr says which one ran.
 
 In council mode every reviewer judges each requirement and the statuses are combined by majority vote; a tie goes to the weaker status, so the report errs on the side of "look at this". Out-of-scope items that several reviewers describe in different words are merged, ranked by how many reviewers raised them, and the report shows the top 8 (all of them are in the JSON). "Referenced" means the requirement ID appears in added lines or commit messages. `--json` writes the same result as JSON, and `--fail-on missing` (or `partial`) exits with code 3 for CI.
 
