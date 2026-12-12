@@ -29,7 +29,7 @@ spec-council makes the spec the contract:
 | Lint | `spec-council lint specs/x.md` | Duplicate or empty IDs, missing criteria, missing non-goals, lock drift |
 | Review | `spec-council review specs/x.md` | Multi-round adversarial review; writes a **proposed** spec for human review |
 | Lock | `spec-council lock specs/x.md` | Marks the spec locked, bumps the version, records a hash of the requirements |
-| Check | `spec-council check specs/x.md --base origin/main` | Per-requirement status for the diff, plus scope creep |
+| Check | `spec-council check specs/x.md` | Per-requirement status for the change, plus scope creep |
 
 ## Spec format
 
@@ -72,6 +72,8 @@ spec-council check examples/rate-limiter-spec.md --diff examples/rate-limiter.di
 >
 > **Changes the spec did not ask for**
 > - Touches a non-goal: Billing for extra requests. (`app/ratelimit.py`)
+
+What gets checked, when you pass no source flag: uncommitted work first (tracked edits and new files that were never `git add`-ed; the spec file itself is left out), otherwise the current branch compared with `origin/main` or `main`. To choose yourself, pass `--worktree`, `--base REF` or `--diff FILE` (`-` reads stdin). The first line on stderr says which one ran.
 
 In council mode every reviewer judges each requirement and the statuses are combined by majority vote; a tie goes to the weaker status, so the report errs on the side of "look at this". "Referenced" means the requirement ID appears in added lines or commit messages. `--json` writes the same result as JSON, and `--fail-on missing` (or `partial`) exits with code 3 for CI.
 
