@@ -5,14 +5,21 @@ description: Check whether the current code change implements the spec - which r
 
 # Check code against the spec
 
-1. Find the spec and the base branch (default `origin/main`, or `main` if there is no remote).
-2. Run the check. It uses `.spec-council.toml` if present, otherwise three reviewers through the local Claude Code CLI, which vote per requirement.
+1. Find the spec (argument, or the only file under `specs/`; ask if there are several).
+2. Run the check. Do not build the diff yourself: with no source flag, spec-council picks it.
+   Uncommitted work is checked first, including new files that were never `git add`-ed;
+   with a clean tree it compares the branch with `origin/main` / `main`.
 
    ```bash
-   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m spec_council check <spec> --base origin/main --out runs/check.md --json runs/check.json
+   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m spec_council check <spec> --out runs/check.md --json runs/check.json
    ```
 
-   For uncommitted work, diff it yourself: `git diff HEAD > /tmp/change.diff`, then `--diff /tmp/change.diff`.
+   Only if the user asks for something specific:
+   - `--base <ref>` to compare the branch with another ref,
+   - `--worktree` to check only uncommitted changes,
+   - `--diff <file>` for a saved diff file (a path, never diff text; `-` reads stdin).
+
+   It uses `.spec-council.toml` if present, otherwise three reviewers through the local Claude Code CLI, which vote per requirement. The first line on stderr says what was checked.
 3. Show the user the summary line and every requirement that is not covered, plus anything listed under "Changes the spec did not ask for".
 4. Treat the result as an assessment, not a verdict. Verify a "missing" by looking at the code before telling the user it is missing; reviewers only see the diff.
 5. Offer to fix the gaps, or to update the spec if the user decides the code is right and the spec should change (then it must be locked again).

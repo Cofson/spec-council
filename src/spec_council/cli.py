@@ -4,7 +4,8 @@
     spec-council lint specs/x.md                  check the spec's structure
     spec-council review specs/x.md --config ...   multi-agent review, proposed spec
     spec-council lock specs/x.md                  mark an approved spec as locked
-    spec-council check specs/x.md --base main     does the code change match the spec?
+    spec-council check specs/x.md                 does the code change match the spec?
+                                                  (uncommitted work, else the branch vs main)
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import spec as specfmt
-from .check import git_diff, run_check, to_json, to_markdown
+from .check import auto_diff, git_diff, run_check, to_json, to_markdown, worktree_diff
 from .council import load_checkers, load_council
 from .providers import ProviderError
 
@@ -52,8 +53,10 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser("check", help="Check a code change against the spec")
     check.add_argument("spec", type=Path)
     check.add_argument("--config", type=Path, help=CONFIG_HELP)
-    src = check.add_mutually_exclusive_group(required=True)
-    src.add_argument("--base", help="Git ref to diff against, e.g. origin/main")
+    src = check.add_mutually_exclusive_group()
+    src.add_argument("--base", help="Compare the branch with this git ref, e.g. origin/main")
+    src.add_argument("--worktree", action="store_true",
+                     help="Check uncommitted changes, including new untracked files")
     src.add_argument("--diff", type=Path, help="Unified diff file, or '-' for stdin")
     check.add_argument("--mode", choices=["council", "single"], help="All agents vote, or one model")
     check.add_argument("--out", type=Path, help="Write the Markdown report here")
@@ -122,12 +125,19 @@ def cmd_check(args) -> int:
     messages = ""
     if args.base:
         diff, messages = git_diff(args.base)
-    elif str(args.diff) == "-":
-        diff = sys.stdin.read()
+        source = f"changes since {args.base}"
+    elif args.worktree:
+        diff, source = worktree_diff(), "uncommitted changes (including new files)"
+    elif args.diff is not None:
+        if str(args.diff) == "-":
+            diff, source = sys.stdin.read(), "diff from stdin"
+        else:
+            if not args.diff.is_file():
+                raise ValueError(f"Diff file not found: {args.diff}. --diff takes a file path, not diff text; use '-' to read stdin.")
+            diff, source = args.diff.read_text(encoding="utf-8"), f"diff file {args.diff}"
     else:
-        if not args.diff.exists():
-            raise ValueError(f"Diff not found: {args.diff}")
-        diff = args.diff.read_text(encoding="utf-8")
+        diff, messages, source = auto_diff(args.spec)
+    print(f"Checking {source} against {args.spec}", file=sys.stderr)
     report = run_check(spec, diff, load_checkers(args.config, args.mode), messages)
     md = to_markdown(report)
     if args.out:

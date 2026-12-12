@@ -173,3 +173,70 @@ def test_provider_errors_do_not_leak_keys(monkeypatch):
     assert "secret-gemini-key-123" not in str(e.value)
     assert "key=" not in seen["url"]
     assert seen["headers"].get("X-goog-api-key") == "secret-gemini-key-123"
+
+
+def _repo(tmp_path):
+    def git(*a):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    (tmp_path / "specs").mkdir()
+    (tmp_path / "specs" / "rl.md").write_text((EXAMPLES / "rate-limiter-spec.md").read_text())
+    git("add", ".")
+    git("commit", "-qm", "spec")
+    return git
+
+
+def _check_json(tmp_path, *extra):
+    out = tmp_path / "r.json"
+    code = main(["check", "specs/rl.md", "--config", str(EXAMPLES / "agents.mock.toml"), "--json", str(out), *extra])
+    return code, (json.loads(out.read_text()) if out.exists() else None)
+
+
+def test_auto_mode_sees_new_untracked_files(tmp_path, monkeypatch):
+    _repo(tmp_path)
+    (tmp_path / "limit.py").write_text("# REQ-001\nLIMIT = 100\n")  # never git-added
+    (tmp_path / "blob.bin").write_bytes(b"\x00\x01\x02" * 10)  # binary: skipped
+    monkeypatch.chdir(tmp_path)
+    code, data = _check_json(tmp_path)
+    assert code == 0
+    assert next(r for r in data["requirements"] if r["id"] == "REQ-001")["status"] == "covered"
+
+
+def test_auto_mode_uses_branch_when_clean(tmp_path, monkeypatch):
+    git = _repo(tmp_path)
+    git("checkout", "-qb", "feature")
+    (tmp_path / "limit.py").write_text("# REQ-002\n")
+    git("add", ".")
+    git("commit", "-qm", "work")
+    monkeypatch.chdir(tmp_path)
+    code, data = _check_json(tmp_path)
+    assert code == 0
+    assert next(r for r in data["requirements"] if r["id"] == "REQ-002")["status"] == "covered"
+
+
+def test_auto_mode_on_clean_main_explains(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    code, _ = _check_json(tmp_path)
+    assert code == 1
+    assert "Nothing to check" in capsys.readouterr().err
+
+
+def test_worktree_flag_ignores_spec_edits_only_in_auto(tmp_path, monkeypatch):
+    _repo(tmp_path)
+    (tmp_path / "new.py").write_text("# REQ-003\n")
+    monkeypatch.chdir(tmp_path)
+    code, data = _check_json(tmp_path, "--worktree")
+    assert code == 0
+    assert next(r for r in data["requirements"] if r["id"] == "REQ-003")["status"] == "covered"
+
+
+def test_diff_flag_explains_paths(tmp_path, monkeypatch, capsys):
+    _repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    code, _ = _check_json(tmp_path, "--diff", "diff --git a/x b/x")
+    assert code == 1
+    assert "takes a file path" in capsys.readouterr().err

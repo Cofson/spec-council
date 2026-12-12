@@ -3,4 +3,4 @@
 from .council import Agent, Council, load_council
 
 __all__ = ["Agent", "Council", "load_council"]
-__version__ = "0.2.1"
+__version__ = "0.2.2"

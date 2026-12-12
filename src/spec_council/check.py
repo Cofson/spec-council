@@ -216,21 +216,90 @@ def run_check(spec: Spec, diff: str, checkers: list[Checker], messages: str = ""
 SAFE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@{}^~-]*$")
 
 
+def _git(*args: str, cwd: Path | None = None, ok=(0,)) -> str:
+    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if proc.returncode not in ok:
+        raise ValueError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout
+
+
 def git_diff(base: str, cwd: Path | None = None) -> tuple[str, str]:
     """Diff and commit messages from the merge base of `base` to HEAD."""
     # A ref starting with "-" would be read as a git option (e.g. --output=FILE writes a file).
     if not SAFE_REF_RE.match(base) or ".." in base:
         raise ValueError(f"Not a valid git ref: {base!r}")
-
-    def git(*args: str) -> str:
-        proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
-        if proc.returncode != 0:
-            raise ValueError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
-        return proc.stdout
-
-    diff = git("diff", f"{base}...HEAD")
-    messages = git("log", f"{base}..HEAD", "--format=%B")
+    diff = _git("diff", f"{base}...HEAD", cwd=cwd)
+    messages = _git("log", f"{base}..HEAD", "--format=%B", cwd=cwd)
     return diff, messages
+
+
+MAX_UNTRACKED_BYTES = 200_000
+
+
+def worktree_diff(cwd: Path | None = None, exclude: tuple[str, ...] = ()) -> str:
+    """Uncommitted changes: staged + unstaged edits to tracked files, plus new untracked files.
+
+    `git diff HEAD` alone misses files that were never added, which is exactly where
+    a fresh implementation usually lives. Untracked files are diffed against /dev/null
+    without touching the index. Binary and very large files are skipped.
+    """
+    has_head = subprocess.run(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd=cwd,
+                              capture_output=True).returncode == 0
+    parts = [_git("diff", "HEAD", cwd=cwd)] if has_head else [_git("diff", "--cached", cwd=cwd)]
+    untracked = _git("ls-files", "--others", "--exclude-standard", "-z", cwd=cwd).split("\0")
+    root = Path(cwd or ".")
+    for name in sorted(n for n in untracked if n):
+        if name in exclude:
+            continue
+        path = root / name
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_UNTRACKED_BYTES:
+                continue
+        except OSError:
+            continue
+        # exit code 1 just means "files differ"
+        out = _git("diff", "--no-index", "--", "/dev/null", name, cwd=cwd, ok=(0, 1))
+        if out and "Binary files" not in out.splitlines()[-1]:
+            parts.append(out)
+    return "".join(parts)
+
+
+def default_base(cwd: Path | None = None) -> str | None:
+    """First of origin/main, origin/master, main, master that exists and isn't HEAD itself."""
+    head = _git("rev-parse", "HEAD", cwd=cwd).strip()
+    for ref in ("origin/main", "origin/master", "main", "master"):
+        proc = subprocess.run(["git", "rev-parse", "--verify", "-q", ref], cwd=cwd, capture_output=True, text=True)
+        if proc.returncode == 0 and proc.stdout.strip() != head:
+            return ref
+    return None
+
+
+def auto_diff(spec_path: Path | None = None, cwd: Path | None = None) -> tuple[str, str, str]:
+    """Pick what to check when neither --base nor --diff is given.
+
+    Uncommitted changes win (that is what someone checking mid-work means);
+    otherwise the branch is compared with main. Returns (diff, commit messages, description).
+    """
+    if subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=cwd, capture_output=True).returncode != 0:
+        raise ValueError("Not a git repository. Pass --diff FILE (or '-' for stdin).")
+    exclude = ()
+    if spec_path is not None:
+        try:
+            top = Path(_git("rev-parse", "--show-toplevel", cwd=cwd).strip())
+            exclude = (str(spec_path.resolve().relative_to(top.resolve())),)
+        except ValueError:
+            pass
+    diff = worktree_diff(cwd, exclude)
+    if diff.strip():
+        return diff, "", "uncommitted changes (including new files)"
+    base = default_base(cwd)
+    if base is None:
+        raise ValueError(
+            "Nothing to check: no uncommitted changes, and HEAD is already main. "
+            "Commit the work on a branch, or pass --base REF or --diff FILE."
+        )
+    diff, messages = git_diff(base, cwd)
+    return diff, messages, f"changes since {base}"
 
 
 def safe_text(text: str) -> str:
