@@ -42,7 +42,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SPEC: ${{ steps.spec.outputs.path }}
           BASE: origin/${{ github.base_ref }}
-          SPEC_COUNCIL_REF: v0.2.4
+          SPEC_COUNCIL_REF: v0.2.5
         run: |
           # Pin to a release tag or commit SHA you have reviewed, not a moving branch.
           pip install "git+https://github.com/cofson/spec-council@${SPEC_COUNCIL_REF}"

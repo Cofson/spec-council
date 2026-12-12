@@ -8,15 +8,15 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
 
 1. Find the spec (argument, or the only file under `specs/`; ask if there are several).
 2. Run the check. Do not build the diff yourself: with no source flag, spec-council picks it.
-   Uncommitted work is checked first, including new files that were never `git add`-ed;
-   with a clean tree it compares the branch with `origin/main` / `main`.
+   On a branch it checks everything done since the branch left `main`/`master` (commits and
+   uncommitted work, including new files); on `main` itself, the uncommitted work.
 
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" check <spec> --out runs/check.md --json runs/check.json
    ```
 
    Only if the user asks for something specific:
-   - `--base <ref>` to compare the branch with another ref,
+   - `--base <ref>` to check only the commits since another ref,
    - `--worktree` to check only uncommitted changes,
    - `--diff <file>` for a saved diff file (a path, never diff text; `-` reads stdin).
 

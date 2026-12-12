@@ -282,3 +282,39 @@ def test_worktree_skips_spec_council_reports(tmp_path, monkeypatch):
     (tmp_path / "code.py").write_text("x = 1\n")
     diff = worktree_diff(tmp_path)
     assert "code.py" in diff and "runs/check.md" not in diff
+
+
+def test_branch_work_is_seen_even_with_stray_untracked_files(tmp_path, monkeypatch, capsys):
+    """Regression: an untracked README or __pycache__ used to hide committed branch work."""
+    git = _repo(tmp_path)
+    git("branch", "-m", "main", "master")  # repo whose default branch is master
+    git("checkout", "-qb", "feature/rl")
+    (tmp_path / "rl.py").write_text("# REQ-001\n# REQ-002\n")
+    git("add", ".")
+    git("commit", "-qm", "implement")
+    (tmp_path / "README.md").write_text("# spec test\n")  # never added
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "rl.cpython-312.pyc").write_bytes(b"\x00\xff" * 20)
+    (tmp_path / "rl.py").write_text("# REQ-001\n# REQ-002\n# REQ-003\n")  # uncommitted edit on top
+    monkeypatch.chdir(tmp_path)
+    code, data = _check_json(tmp_path)
+    assert code == 0
+    status = {r["id"]: r["status"] for r in data["requirements"]}
+    assert status == {"REQ-001": "covered", "REQ-002": "covered", "REQ-003": "covered"}
+    assert "since master" in capsys.readouterr().err
+
+
+def test_spec_committed_on_branch_is_not_part_of_the_change(tmp_path, monkeypatch):
+    from spec_council.check import auto_diff
+
+    git = _repo(tmp_path)
+    git("checkout", "-qb", "feature")
+    spec = tmp_path / "specs" / "rl.md"
+    spec.write_text(spec.read_text() + "\n<!-- REQ-003 touched in the spec only -->\n")
+    git("commit", "-qam", "edit spec")
+    (tmp_path / "x.py").write_text("x = 1\n")
+    git("add", ".")
+    git("commit", "-qm", "code")
+    monkeypatch.chdir(tmp_path)
+    diff, _, _ = auto_diff(Path("specs/rl.md"))
+    assert "x.py" in diff and "specs/rl.md" not in diff
