@@ -1,4 +1,11 @@
-"""Command line entry point: spec-council review <spec.md> --config agents.toml"""
+"""Command line entry point.
+
+    spec-council new "Title"                      start a spec from the template
+    spec-council lint specs/x.md                  check the spec's structure
+    spec-council review specs/x.md --config ...   multi-agent review, proposed spec
+    spec-council lock specs/x.md                  mark an approved spec as locked
+    spec-council check specs/x.md --base main     does the code change match the spec?
+"""
 
 from __future__ import annotations
 
@@ -7,40 +14,136 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .council import load_council
+from . import spec as specfmt
+from .check import git_diff, run_check, to_json, to_markdown
+from .council import load_checkers, load_council
 from .providers import ProviderError
+
+CONFIG_HELP = ("Agents config (TOML). Default: .spec-council.toml in the current folder, "
+               "else three reviewers through the local Claude Code CLI")
+FAIL_LEVELS = {"none": None, "missing": {"missing"}, "partial": {"missing", "partial"}}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="spec-council",
-        description="Multi-agent review of a technical spec. Produces a proposed spec for human review.",
+        description="Spec-first workflow for coding agents: write, review, lock and check specs.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    new = sub.add_parser("new", help="Start a spec from the template")
+    new.add_argument("title", help="Spec title")
+    new.add_argument("--out", type=Path, help="Where to write it (default: specs/<slug>.md)")
+    new.add_argument("--force", action="store_true", help="Overwrite an existing file")
+
+    lint = sub.add_parser("lint", help="Check a spec's structure (IDs, criteria, non-goals)")
+    lint.add_argument("spec", type=Path)
+    lint.add_argument("--strict", action="store_true", help="Treat warnings as errors")
+
     review = sub.add_parser("review", help="Run review rounds on a spec")
     review.add_argument("spec", type=Path, help="Path to the spec (Markdown)")
-    review.add_argument("--config", type=Path, required=True, help="Agents config (TOML)")
+    review.add_argument("--config", type=Path, help=CONFIG_HELP)
     review.add_argument("--rounds", type=int, help="Override the number of rounds")
     review.add_argument("--out", type=Path, help="Output folder (default: runs/<timestamp>)")
 
+    lock = sub.add_parser("lock", help="Mark an approved spec as locked (bumps version, records a hash)")
+    lock.add_argument("spec", type=Path)
+
+    check = sub.add_parser("check", help="Check a code change against the spec")
+    check.add_argument("spec", type=Path)
+    check.add_argument("--config", type=Path, help=CONFIG_HELP)
+    src = check.add_mutually_exclusive_group(required=True)
+    src.add_argument("--base", help="Git ref to diff against, e.g. origin/main")
+    src.add_argument("--diff", type=Path, help="Unified diff file, or '-' for stdin")
+    check.add_argument("--mode", choices=["council", "single"], help="All agents vote, or one model")
+    check.add_argument("--out", type=Path, help="Write the Markdown report here")
+    check.add_argument("--json", type=Path, help="Write the JSON report here")
+    check.add_argument("--fail-on", choices=sorted(FAIL_LEVELS), default="none",
+                       help="Exit 3 if any requirement is at this level or worse (default: never)")
+
     args = parser.parse_args(argv)
-
-    if not args.spec.exists():
-        print(f"Spec not found: {args.spec}", file=sys.stderr)
-        return 2
-
-    out = args.out or Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S")
     try:
-        council = load_council(args.config, rounds=args.rounds)
-        council.run(args.spec.read_text(encoding="utf-8"), out_dir=out)
+        return COMMANDS[args.command](args)
     except (ProviderError, ValueError, KeyError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
 
+
+def cmd_new(args) -> int:
+    out = args.out or Path("specs") / f"{specfmt.slugify(args.title)}.md"
+    if out.exists() and not args.force:
+        print(f"{out} already exists (use --force to overwrite).", file=sys.stderr)
+        return 2
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(specfmt.new_spec(args.title), encoding="utf-8")
+    print(f"Created {out}. Fill it in, then: spec-council lint {out}")
+    return 0
+
+
+def _load(path: Path):
+    if not path.exists():
+        raise ValueError(f"Spec not found: {path}")
+    return specfmt.load(path)
+
+
+def cmd_lint(args) -> int:
+    spec = _load(args.spec)
+    findings = specfmt.lint(spec)
+    for f in findings:
+        print(f)
+    errors = sum(f.level == "error" for f in findings)
+    warnings = len(findings) - errors
+    print(f"{args.spec}: {len(spec.requirements)} requirement(s), {errors} error(s), {warnings} warning(s), status {spec.status}")
+    return 1 if errors or (args.strict and warnings) else 0
+
+
+def cmd_review(args) -> int:
+    spec = _load(args.spec)
+    if spec.status == "locked":
+        print("Note: this spec is locked. The review writes a proposed new version; lock again after accepting it.")
+    out = args.out or Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S")
+    council = load_council(args.config, rounds=args.rounds)
+    council.run(args.spec.read_text(encoding="utf-8"), out_dir=out)
     print(f"\nDone. Proposed spec: {out / 'proposed_spec.md'}")
     print("Round-by-round reviews are in the round_XX folders. Review before accepting.")
     return 0
+
+
+def cmd_lock(args) -> int:
+    _load(args.spec)
+    text, spec = specfmt.lock(args.spec.read_text(encoding="utf-8"))
+    args.spec.write_text(text, encoding="utf-8")
+    print(f"Locked {args.spec}: version {spec.version}, {len(spec.requirements)} requirement(s), hash {spec.meta['locked_hash']}")
+    return 0
+
+
+def cmd_check(args) -> int:
+    spec = _load(args.spec)
+    messages = ""
+    if args.base:
+        diff, messages = git_diff(args.base)
+    elif str(args.diff) == "-":
+        diff = sys.stdin.read()
+    else:
+        if not args.diff.exists():
+            raise ValueError(f"Diff not found: {args.diff}")
+        diff = args.diff.read_text(encoding="utf-8")
+    report = run_check(spec, diff, load_checkers(args.config, args.mode), messages)
+    md = to_markdown(report)
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(md, encoding="utf-8")
+    if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(to_json(report), encoding="utf-8")
+    print(md)
+    fail = FAIL_LEVELS[args.fail_on]
+    if fail and any(r.status in fail for r in report.results):
+        return 3
+    return 0
+
+
+COMMANDS = {"new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check}
 
 
 if __name__ == "__main__":

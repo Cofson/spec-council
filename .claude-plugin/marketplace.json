@@ -1,0 +1,13 @@
+{
+  "name": "cofson",
+  "owner": { "name": "Filip Dimitrijević", "url": "https://github.com/cofson" },
+  "description": "Filip Dimitrijević's Claude Code plugins",
+  "plugins": [
+    {
+      "name": "spec-council",
+      "source": "./",
+      "description": "Spec-first workflow for coding agents: write, review, lock, implement and check specs.",
+      "category": "development"
+    }
+  ]
+}

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spec-council"
-version = "0.1.0"
-description = "Multi-agent review of technical specs. Several LLM reviewers, several rounds, one proposed spec for human review."
+version = "0.2.0"
+description = "Spec-first workflow for coding agents: write, review, lock and check specs with several LLM reviewers."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

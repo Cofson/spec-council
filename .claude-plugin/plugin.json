@@ -1,0 +1,10 @@
+{
+  "name": "spec-council",
+  "displayName": "spec-council",
+  "version": "0.2.0",
+  "description": "Spec-first workflow for coding agents: write a spec, review it with several agents, lock it, implement against it, and check that the code matches it.",
+  "author": { "name": "Filip Dimitrijević", "url": "https://github.com/cofson" },
+  "repository": "https://github.com/cofson/spec-council",
+  "license": "MIT",
+  "keywords": ["specs", "spec-driven", "code-review", "requirements", "multi-agent"]
+}

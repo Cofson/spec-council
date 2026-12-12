@@ -1,0 +1,28 @@
+diff --git a/app/ratelimit.py b/app/ratelimit.py
+new file mode 100644
+--- /dev/null
++++ b/app/ratelimit.py
+@@ -0,0 +1,24 @@
++"""Per-key rate limiting (spec: rate-limiter)."""
++import time
++
++LIMIT = 100  # REQ-001: 100 requests per minute per key
++_counts: dict[str, int] = {}
++
++
++def allow(key: str) -> bool:
++    # REQ-001
++    _counts[key] = _counts.get(key, 0) + 1
++    return _counts[key] <= LIMIT
++
++
++def middleware(request, call_next):
++    if not allow(request.api_key):
++        # REQ-002: over the limit -> 429 with Retry-After
++        return Response(status=429, headers={"Retry-After": "60"})
++    return call_next(request)
++
++
++def charge_overage(key: str) -> None:
++    """Bill the key for requests over the limit."""
++    billing.charge(key, cents=1)
