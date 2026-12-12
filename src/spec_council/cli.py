@@ -138,7 +138,7 @@ def cmd_check(args) -> int:
     else:
         diff, messages, source = auto_diff(args.spec)
     print(f"Checking {source} against {args.spec}", file=sys.stderr)
-    report = run_check(spec, diff, load_checkers(args.config, args.mode), messages)
+    report = run_check(spec, diff, load_checkers(args.config, args.mode), messages, source)
     md = to_markdown(report)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

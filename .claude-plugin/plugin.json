@@ -1,6 +1,6 @@
 {
   "name": "spec-council",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Spec-first workflow for coding agents: write a spec, review it with several agents, lock it, implement against it, and check that the code matches it.",
   "author": {
     "name": "Filip Dimitrijević",

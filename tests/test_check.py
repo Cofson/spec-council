@@ -240,3 +240,45 @@ def test_diff_flag_explains_paths(tmp_path, monkeypatch, capsys):
     code, _ = _check_json(tmp_path, "--diff", "diff --git a/x b/x")
     assert code == 1
     assert "takes a file path" in capsys.readouterr().err
+
+
+def test_out_of_scope_items_from_several_reviewers_are_merged():
+    from spec_council.check import _cluster_scope
+
+    answers = [
+        ("a", {"out_of_scope": [{"summary": "Adds logging of every call to calls.log", "files": ["rate_limiter.py"]}]}),
+        ("b", {"out_of_scope": [{"summary": "Every call is now logged to calls.log on disk", "files": ["rate_limiter.py"]},
+                                {"summary": "Changes the README badge", "files": ["README.md"]}]}),
+        ("c", {"out_of_scope": [{"summary": "Writes calls.log (file logging) for each call", "files": ["rate_limiter.py", "test_rl.py"]}]}),
+    ]
+    merged = _cluster_scope(answers)
+    assert len(merged) == 2
+    assert merged[0]["by"] == ["a", "b", "c"] and "test_rl.py" in merged[0]["files"]
+
+
+def test_report_shows_reviewer_counts_and_caps_the_list():
+    topics = ["billing", "caching", "metrics", "tracing", "retries", "auth", "export", "theme", "locale", "cron"]
+    items = [{"summary": f"adds {t}", "files": [f"{t}.py"]} for t in topics]
+    evil = json.dumps({"requirements": [], "out_of_scope": items})
+    report = run_check(SPEC, DIFF, [Checker("x", "y", Canned(evil)), Checker("z", "y", Canned(evil))])
+    md = to_markdown(report)
+    assert "2 of 2 reviewers" in md
+    assert "and 2 more" in md  # 10 per reviewer kept, merged to 10, 8 shown
+
+
+def test_prompt_states_the_diff_source():
+    from spec_council.check import build_prompt
+
+    prompt, _ = build_prompt(SPEC, DIFF, "uncommitted changes (including new files)")
+    assert "Diff source: uncommitted changes" in prompt
+
+
+def test_worktree_skips_spec_council_reports(tmp_path, monkeypatch):
+    from spec_council.check import worktree_diff
+
+    _repo(tmp_path)
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "check.md").write_text("REQ-001 covered\n")
+    (tmp_path / "code.py").write_text("x = 1\n")
+    diff = worktree_diff(tmp_path)
+    assert "code.py" in diff and "runs/check.md" not in diff
