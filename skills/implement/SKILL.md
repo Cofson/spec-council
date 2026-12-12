@@ -1,6 +1,7 @@
 ---
 name: implement
 description: Implement a locked spec requirement by requirement, referencing requirement IDs in code comments and commits. Use when the user asks to build what a spec describes.
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *) Bash(git status *) Bash(git diff *) Bash(git add *) Bash(git commit *)
 ---
 
 # Implement against a spec
@@ -13,4 +14,5 @@ description: Implement a locked spec requirement by requirement, referencing req
    - a short comment at the main place a requirement is implemented
    - test names or docstrings for the acceptance criteria
 5. Write tests for the acceptance criteria where the project has tests.
-6. When done, run `/spec-council:check` and fix anything reported as missing or partial, or explain why it is intentionally left out.
+6. When done, run `/spec-council:check` once. Fix what it reports as missing or partial in **one** round, then stop and show the user the result. Do not loop check → fix → check on your own; a "missing" that survives one fix usually needs the user's judgement (the spec may be wrong, or the reviewers may lack context).
+7. Make one commit per logical step, not a commit per small cleanup. Ask before committing if the user has not said to commit.

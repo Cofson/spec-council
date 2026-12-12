@@ -88,7 +88,9 @@ The report is an assessment, not a verdict: reviewers only see the diff, and a p
 /plugin install spec-council@cofson
 ```
 
-Skills: `/spec-council:new`, `/spec-council:review`, `/spec-council:lock`, `/spec-council:implement`, `/spec-council:check`. The plugin runs the bundled Python package directly (Python 3.11+, no dependencies), and by default the reviewers go through your local Claude Code CLI, so no API keys are needed.
+Skills: `/spec-council:new`, `/spec-council:review`, `/spec-council:lock`, `/spec-council:implement`, `/spec-council:check`. The plugin runs the bundled package through `scripts/spec-council` (Python 3.11+, no dependencies, no pip install), and by default the reviewers go through your local Claude Code CLI, so no API keys are needed.
+
+Each skill pre-approves the commands it needs in `allowed-tools`, so Claude Code does not ask before every step: the spec-council launcher for all skills, plus `git status/diff/add/commit` for `implement` and `git add/commit` for `lock`. Any other command still goes through your normal permission settings.
 
 ### As a CLI
 
