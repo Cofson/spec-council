@@ -1,0 +1,51 @@
+# Copy to .github/workflows/spec-check.yml in your repo.
+#
+# Posts a spec check as a PR comment. The PR description names the spec with a line like:
+#   Spec: specs/rate-limiter.md
+# PRs without that line are skipped.
+#
+# Needs an API key secret for the providers in your .spec-council.toml
+# (the claude-cli default does not run in CI). Forked PRs get no secrets, so they are skipped.
+# The diff is untrusted input to the models: treat the comment as advice, not a merge gate.
+name: spec-check
+on:
+  pull_request:
+    types: [opened, synchronize, edited, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  check:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Find the spec named in the PR description
+        id: spec
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          spec=$(printf '%s\n' "$BODY" | sed -n 's/^[Ss]pec:[[:space:]]*\([^[:space:]]*\.md\).*/\1/p' | head -1)
+          if [ -n "$spec" ] && [ -f "$spec" ]; then echo "path=$spec" >> "$GITHUB_OUTPUT"; fi
+      - name: Run spec-council check
+        if: steps.spec.outputs.path != ''
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SPEC: ${{ steps.spec.outputs.path }}
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          pip install "git+https://github.com/cofson/spec-council"
+          spec-council check "$SPEC" --config .spec-council.toml --base "$BASE" --out spec-check.md
+      - name: Comment on the PR
+        if: steps.spec.outputs.path != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR" --body-file spec-check.md --edit-last || gh pr comment "$PR" --body-file spec-check.md

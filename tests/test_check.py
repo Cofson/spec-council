@@ -1,0 +1,131 @@
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from spec_council import spec as s
+from spec_council.check import Checker, combine, parse_json, referenced_ids, run_check, to_markdown
+from spec_council.cli import main
+from spec_council.council import load_checkers
+from spec_council.providers import Provider, make_provider
+
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+SPEC = s.load(EXAMPLES / "rate-limiter-spec.md")
+DIFF = (EXAMPLES / "rate-limiter.diff").read_text()
+
+
+class Canned(Provider):
+    def __init__(self, answer):
+        super().__init__("canned", "")
+        self.answer = answer
+
+    def complete(self, system, prompt):
+        return self.answer
+
+
+def answer(**statuses):
+    return json.dumps({"requirements": [{"id": k.replace("_", "-"), "status": v} for k, v in statuses.items()]})
+
+
+def test_parse_json_tolerates_fences_and_prose():
+    text = 'Sure!\n```json\n{"requirements": [{"id": "REQ-001", "note": "uses {braces}"}]}\n```'
+    assert parse_json(text)["requirements"][0]["note"] == "uses {braces}"
+    assert parse_json("no json here") == {}
+
+
+def test_majority_vote_and_ties_go_weaker():
+    answers = [
+        ("a", json.loads(answer(REQ_001="covered", REQ_002="covered", REQ_003="covered"))),
+        ("b", json.loads(answer(REQ_001="covered", REQ_002="missing", REQ_003="partial"))),
+        ("c", json.loads(answer(REQ_001="partial", REQ_002="missing"))),
+    ]
+    results, _ = combine(SPEC, answers, set())
+    by_id = {r.id: r for r in results}
+    assert by_id["REQ-001"].status == "covered"
+    assert by_id["REQ-002"].status == "missing"
+    # covered 1, partial 1, missing 1 (c did not assess it) -> weakest wins
+    assert by_id["REQ-003"].status == "missing"
+    assert any("not assessed" in n for n in by_id["REQ-003"].notes)
+
+
+def test_invalid_status_counts_as_missing():
+    results, _ = combine(SPEC, [("a", {"requirements": [{"id": "REQ-001", "status": "great"}]})], set())
+    assert results[0].status == "missing"
+
+
+def test_referenced_ids_only_from_added_lines_and_messages():
+    diff = "+++ b/x.py\n+# REQ-001\n- # REQ-002\n context REQ-003\n"
+    assert referenced_ids(diff, "REQ-004: commit") == {"REQ-001", "REQ-004"}
+
+
+def test_mock_check_end_to_end():
+    checkers = load_checkers(EXAMPLES / "agents.mock.toml")
+    report = run_check(SPEC, DIFF, checkers)
+    status = {r.id: r.status for r in report.results}
+    assert status == {"REQ-001": "covered", "REQ-002": "covered", "REQ-003": "missing"}
+    assert report.out_of_scope and "Billing" in report.out_of_scope[0]["summary"]
+    md = to_markdown(report)
+    assert "**2/3 covered**" in md and "not locked" in md
+
+
+def test_single_mode_uses_one_checker():
+    assert len(load_checkers(EXAMPLES / "agents.mock.toml", "single")) == 1
+    with pytest.raises(ValueError):
+        load_checkers(EXAMPLES / "agents.mock.toml", "everyone")
+
+
+def test_empty_inputs_rejected():
+    c = [Checker("x", "y", Canned("{}"))]
+    with pytest.raises(ValueError, match="empty"):
+        run_check(SPEC, "  ", c)
+    with pytest.raises(ValueError, match="no requirements"):
+        run_check(s.parse("# T\n"), DIFF, c)
+
+
+def test_cli_check_fail_on(tmp_path):
+    args = ["check", str(EXAMPLES / "rate-limiter-spec.md"), "--config", str(EXAMPLES / "agents.mock.toml"),
+            "--diff", str(EXAMPLES / "rate-limiter.diff"), "--out", str(tmp_path / "r.md"), "--json", str(tmp_path / "r.json")]
+    assert main(args) == 0
+    assert main(args + ["--fail-on", "missing"]) == 3
+    data = json.loads((tmp_path / "r.json").read_text())
+    assert data["summary"] == {"covered": 2, "missing": 1}
+
+
+def test_cli_check_against_git_base(tmp_path, monkeypatch):
+    def git(*a):
+        subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    (tmp_path / "README").write_text("x\n")
+    git("add", ".")
+    git("commit", "-qm", "init")
+    git("checkout", "-qb", "feature")
+    (tmp_path / "limit.py").write_text("LIMIT = 100\n")
+    git("add", ".")
+    git("commit", "-qm", "REQ-001: add limit")
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "r.json"
+    assert main(["check", str(EXAMPLES / "rate-limiter-spec.md"), "--config", str(EXAMPLES / "agents.mock.toml"),
+                 "--base", "main", "--json", str(out)]) == 0
+    data = json.loads(out.read_text())
+    req1 = next(r for r in data["requirements"] if r["id"] == "REQ-001")
+    assert req1["referenced"] is True  # from the commit message
+
+
+def test_claude_cli_provider_uses_fake_binary(tmp_path, monkeypatch):
+    fake = tmp_path / "claude"
+    fake.write_text("#!/bin/sh\necho \"args: $*\"\ncat\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("SPEC_COUNCIL_CLAUDE_BIN", str(fake))
+    out = make_provider("claude-cli", "sonnet").complete("SYS", "hello")
+    assert "-p" in out and "--model sonnet" in out and "--system-prompt SYS" in out
+    assert out.strip().endswith("hello")
+
+
+def test_default_config_is_claude_cli(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    checkers = load_checkers(None)
+    assert len(checkers) == 3 and all(c.provider.name == "claude-cli" for c in checkers)

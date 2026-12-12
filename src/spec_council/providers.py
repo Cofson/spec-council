@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -96,6 +98,31 @@ class GeminiProvider(Provider):
         return "".join(p.get("text", "") for p in parts)
 
 
+class ClaudeCLIProvider(Provider):
+    """Runs the local `claude` CLI in print mode, with tools turned off.
+
+    Uses whatever account Claude Code is signed in with, so no API key is needed.
+    `model` is optional (e.g. "sonnet", "opus"); empty means Claude Code's default.
+    """
+
+    timeout = 600
+
+    def complete(self, system: str, prompt: str) -> str:
+        exe = os.environ.get("SPEC_COUNCIL_CLAUDE_BIN") or shutil.which("claude")
+        if not exe:
+            raise ProviderError("The 'claude' CLI was not found on PATH. Install Claude Code or use another provider.")
+        cmd = [exe, "-p", "--output-format", "text", "--system-prompt", system, "--tools", ""]
+        if self.model:
+            cmd += ["--model", self.model]
+        try:
+            proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=self.timeout)
+        except subprocess.TimeoutExpired as e:
+            raise ProviderError(f"claude CLI timed out after {self.timeout}s") from e
+        if proc.returncode != 0:
+            raise ProviderError(f"claude CLI failed ({proc.returncode}): {proc.stderr.strip()[:500]}")
+        return proc.stdout
+
+
 class MockProvider(Provider):
     """Offline provider for demos and tests. Deterministic, no network.
 
@@ -104,6 +131,8 @@ class MockProvider(Provider):
     """
 
     def complete(self, system: str, prompt: str) -> str:
+        if "checking whether a code change implements" in system:
+            return _mock_check(prompt)
         round_no = _extract_round(prompt)
         if "You are the editor" in system:
             spec = prompt.split("<spec>", 1)[1].split("</spec>", 1)[0].strip()
@@ -115,6 +144,40 @@ class MockProvider(Provider):
             f"- [round {round_no}] Error handling is not specified for the main flow.\n"
             f"- [round {round_no}] Acceptance criteria should be measurable."
         )
+
+
+def _mock_check(prompt: str) -> str:
+    """Covered if the requirement ID shows up in an added line of the diff, else missing."""
+    import re
+
+    reqs = prompt.split("<requirements>", 1)[1].split("</requirements>", 1)[0]
+    diff = prompt.split("<diff>", 1)[1] if "<diff>" in prompt else ""
+    added = "\n".join(l for l in diff.splitlines() if l.startswith("+"))
+    items = []
+    for req_id in re.findall(r"^- (REQ-\d+):", reqs, flags=re.MULTILINE):
+        hit = req_id in added
+        items.append({
+            "id": req_id,
+            "status": "covered" if hit else "missing",
+            "evidence": "diff mentions " + req_id if hit else "",
+            "note": "",
+        })
+    # Flag a non-goal when its first meaningful word appears in an added line.
+    scope = []
+    non_goals = prompt.split("<non_goals>", 1)[1].split("</non_goals>", 1)[0] if "<non_goals>" in prompt else ""
+    for goal in re.findall(r"^\s*[-*]\s+(.+)$", non_goals, flags=re.MULTILINE):
+        words = [w for w in re.findall(r"[A-Za-z]+", goal) if len(w) > 3]
+        if not words:
+            continue
+        word, files, current = words[0].lower(), [], ""
+        for line in diff.splitlines():
+            if line.startswith("+++ b/"):
+                current = line[6:]
+            elif line.startswith("+") and word in line.lower() and current not in files:
+                files.append(current)
+        if files:
+            scope.append({"summary": f"Touches a non-goal: {goal.strip()}", "files": files})
+    return json.dumps({"requirements": items, "out_of_scope": scope})
 
 
 def _extract_round(prompt: str) -> int:
@@ -131,6 +194,7 @@ PROVIDERS = {
     "anthropic": AnthropicProvider,
     "openai": OpenAIProvider,
     "gemini": GeminiProvider,
+    "claude-cli": ClaudeCLIProvider,
     "mock": MockProvider,
 }
 

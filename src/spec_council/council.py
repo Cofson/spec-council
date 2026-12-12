@@ -21,7 +21,10 @@ EDITOR_SYSTEM = """You are the editor of a technical specification.
 You receive the current spec and reviews from several reviewers.
 Produce a revised spec that addresses the valid issues. Keep the original structure,
 intent and wording where nothing needs to change. Do not invent requirements
-nobody asked for. Return only the full revised spec in Markdown, nothing else."""
+nobody asked for. Keep requirement IDs (e.g. REQ-001) stable: never renumber or reuse
+an ID; a new requirement gets the next free number, a dropped one is removed with its ID.
+Keep the frontmatter block at the top unchanged.
+Return only the full revised spec in Markdown, nothing else."""
 
 VERDICT_RE = re.compile(r"VERDICT:\s*(APPROVE|REVISE)", re.IGNORECASE)
 
@@ -133,8 +136,50 @@ def proposal_header(history: list[RoundResult]) -> str:
     )
 
 
-def load_council(config_path: Path, rounds: int | None = None) -> Council:
-    cfg = tomllib.loads(config_path.read_text(encoding="utf-8"))
+DEFAULT_CONFIG = """
+# Built-in default: three reviewers through the local Claude Code CLI (no API keys).
+[run]
+rounds = 3
+stop_on_consensus = true
+
+[[agents]]
+name = "Security reviewer"
+role = "Find security, privacy and abuse risks. Think like an attacker."
+provider = "claude-cli"
+
+[[agents]]
+name = "Implementer"
+role = "Check that an engineer or coding agent could build this without guessing. Flag vague requirements and missing acceptance criteria."
+provider = "claude-cli"
+
+[[agents]]
+name = "Skeptic"
+role = "Challenge assumptions, look for missing edge cases, contradictions and scope creep."
+provider = "claude-cli"
+
+[editor]
+provider = "claude-cli"
+"""
+
+CONFIG_NAMES = (".spec-council.toml", "spec-council.toml")
+
+
+def read_config(config_path: Path | None) -> tuple[dict, str]:
+    """Load a config: the given path, else .spec-council.toml in the current folder, else the built-in default."""
+    if config_path is None:
+        for name in CONFIG_NAMES:
+            if Path(name).exists():
+                config_path = Path(name)
+                break
+    if config_path is None:
+        return tomllib.loads(DEFAULT_CONFIG), "built-in default (claude-cli)"
+    if not config_path.exists():
+        raise ValueError(f"Config not found: {config_path}")
+    return tomllib.loads(config_path.read_text(encoding="utf-8")), str(config_path)
+
+
+def load_council(config_path: Path | None, rounds: int | None = None) -> Council:
+    cfg, _ = read_config(config_path)
     critics = [
         Agent(
             name=a["name"],
@@ -154,3 +199,33 @@ def load_council(config_path: Path, rounds: int | None = None) -> Council:
         rounds=rounds or run.get("rounds", 7),
         stop_on_consensus=run.get("stop_on_consensus", True),
     )
+
+
+def load_checkers(config_path: Path | None, mode: str | None = None):
+    """Reviewers for `spec-council check`.
+
+    mode "council" (default): every [[agents]] entry checks and votes.
+    mode "single": only the [check] model, or the editor if [check] is not set.
+    """
+    from .check import Checker
+
+    cfg, _ = read_config(config_path)
+    chk = cfg.get("check", {})
+    mode = (mode or chk.get("mode", "council")).lower()
+    if mode not in ("council", "single"):
+        raise ValueError(f"Unknown check mode '{mode}'. Use 'council' or 'single'.")
+    if mode == "single":
+        src = chk if chk.get("provider") else cfg.get("editor", {})
+        agents = cfg.get("agents", [])
+        provider = src.get("provider") or (agents[0]["provider"] if agents else "")
+        model = src.get("model") or (agents[0].get("model", "") if agents else "")
+        if not provider:
+            raise ValueError("Config needs [check], [editor] or at least one [[agents]] entry.")
+        return [Checker("Checker", "Judge the change strictly against the spec.", make_provider(provider, model))]
+    checkers = [
+        Checker(a["name"], a["role"], make_provider(a["provider"], a.get("model", "")))
+        for a in cfg.get("agents", [])
+    ]
+    if not checkers:
+        raise ValueError("Config needs at least one [[agents]] entry.")
+    return checkers

@@ -1,0 +1,34 @@
+# Copy to .spec-council.toml in your repo root. Used by review and check
+# when --config is not given. Without this file, spec-council uses three
+# reviewers through the local Claude Code CLI (provider "claude-cli").
+
+[run]
+rounds = 3
+stop_on_consensus = true
+
+[[agents]]
+name = "Security reviewer"
+role = "Find security, privacy and abuse risks. Think like an attacker."
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+
+[[agents]]
+name = "Implementer"
+role = "Check that an engineer or coding agent could build this without guessing."
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+
+[[agents]]
+name = "Skeptic"
+role = "Challenge assumptions, look for missing edge cases and scope creep."
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+
+[editor]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+
+[check]
+mode = "council"   # "council": every agent votes; "single": only the model below (or the editor)
+# provider = "anthropic"
+# model = "claude-sonnet-4-5"

@@ -1,89 +1,140 @@
 # spec-council
 
-Multi-agent review of technical specifications. Several LLM reviewers, each with a role you define, review a spec over several rounds. An editor model revises the spec after each round. The output is a **proposed spec**, not a final one: a person reviews it and decides what to accept.
+Spec-first workflow for coding agents. Write a spec, let several LLM reviewers attack it, lock the approved version, implement against it, then check whether the code change actually does what the spec asks, and nothing else.
 
 ```mermaid
-flowchart TD
-    A[Spec draft] --> B[Round 1: reviewers critique]
-    B --> C[Editor revises]
-    C --> D[Round 2 ... N]
-    D -->|all reviewers approve, or N rounds done| E[Proposed spec]
-    E --> F[Human review]
+flowchart LR
+    A[spec-council new] --> B[review: agents critique,<br/>editor proposes revision]
+    B --> C[human approves]
+    C --> D[lock: version + hash]
+    D --> E[implement:<br/>agent references REQ IDs]
+    E --> F[check: diff vs spec,<br/>covered / partial / missing]
+    F -->|gaps| E
 ```
 
 ## Why
 
-Spec reviews are slow, and weak spots often show up late, once engineering has started. One model reviewing a spec misses things. Several models with different roles disagree with each other, and that disagreement surfaces gaps, vague requirements and edge cases early. People still make the final call.
+Coding agents produce PRs that pass tests but miss what the team meant. The intent lives in a ticket, a chat thread or someone's head; the agent only sees a prompt, and code review looks at the diff, not the intent.
 
-## Features
+spec-council makes the spec the contract:
 
-- **Configurable roles.** Reviewers are defined in a TOML file: name, role in plain words, provider and model. Add or remove reviewers freely.
-- **Several providers.** Anthropic, OpenAI and Gemini, mixed in one council. Plain HTTP, no SDKs, no runtime dependencies.
-- **Multiple rounds.** Default is 7. Stops early when every reviewer approves.
-- **Full trail.** Each round writes its reviews and the revised spec to its own folder, so you can see how the spec changed and why.
-- **Offline mode.** A mock provider runs the whole flow without API keys, for demos and tests.
+- **Before code:** several reviewers with different roles disagree with each other about the spec, which surfaces vague requirements, edge cases and contradictions early. A person makes the final call.
+- **After code:** reviewers compare the diff with the locked spec, requirement by requirement, and flag changes nobody asked for.
 
-## Quick start
+## Workflow
+
+| Step | Command | What it does |
+|---|---|---|
+| Write | `spec-council new "Title"` | Template with goal, non-goals, `REQ-001` requirements with acceptance criteria |
+| Lint | `spec-council lint specs/x.md` | Duplicate or empty IDs, missing criteria, missing non-goals, lock drift |
+| Review | `spec-council review specs/x.md` | Multi-round adversarial review; writes a **proposed** spec for human review |
+| Lock | `spec-council lock specs/x.md` | Marks the spec locked, bumps the version, records a hash of the requirements |
+| Check | `spec-council check specs/x.md --base origin/main` | Per-requirement status for the diff, plus scope creep |
+
+## Spec format
+
+Plain Markdown. Requirements are bullets that start with an ID; indented bullets under them are acceptance criteria.
+
+```markdown
+---
+title: API rate limiter
+status: draft
+version: 0
+---
+
+# Spec: API rate limiter
+
+## Non-goals
+- Billing for extra requests.
+
+## Requirements
+- REQ-001: Each API key gets 100 requests per minute.
+  - The 101st request from one key within a minute is rejected.
+- REQ-002: When a key goes over the limit, the API returns an error.
+  - The response is HTTP 429 with a Retry-After header.
+```
+
+IDs stay stable: the review editor never renumbers them, so commits, comments and reports can refer to them. `lock` hashes only the requirements and criteria, so prose edits do not break a lock, but changing a requirement does.
+
+## Check output
 
 ```bash
-git clone https://github.com/cofson/spec-council
-cd spec-council
-pip install -e .
+spec-council check examples/rate-limiter-spec.md --diff examples/rate-limiter.diff --config examples/agents.mock.toml
+```
+
+> **2/3 covered** · 0 partial · 1 missing · 0 n/a · 1 change(s) outside the spec
+>
+> | ID | Requirement | Status | Referenced |
+> |---|---|---|---|
+> | REQ-001 | Each API key gets 100 requests per minute. | ✅ covered | yes |
+> | REQ-002 | When a key goes over the limit, the API returns an error. | ✅ covered | yes |
+> | REQ-003 | Limits reset every minute. | ❌ missing | — |
+>
+> **Changes the spec did not ask for**
+> - Touches a non-goal: Billing for extra requests. (`app/ratelimit.py`)
+
+In council mode every reviewer judges each requirement and the statuses are combined by majority vote; a tie goes to the weaker status, so the report errs on the side of "look at this". "Referenced" means the requirement ID appears in added lines or commit messages. `--json` writes the same result as JSON, and `--fail-on missing` (or `partial`) exits with code 3 for CI.
+
+The report is an assessment, not a verdict: reviewers only see the diff, and a person decides.
+
+## Install
+
+### As a Claude Code plugin
+
+```
+/plugin marketplace add cofson/spec-council
+/plugin install spec-council@cofson
+```
+
+Skills: `/spec-council:new`, `/spec-council:review`, `/spec-council:lock`, `/spec-council:implement`, `/spec-council:check`. The plugin runs the bundled Python package directly (Python 3.11+, no dependencies), and by default the reviewers go through your local Claude Code CLI, so no API keys are needed.
+
+### As a CLI
+
+```bash
+pip install git+https://github.com/cofson/spec-council
+# or, from a clone: pip install -e .
 
 # Offline demo, no API keys
 spec-council review examples/rate-limiter-spec.md --config examples/agents.mock.toml
-```
-
-With real models:
-
-```bash
-export ANTHROPIC_API_KEY=...
-export OPENAI_API_KEY=...
-export GEMINI_API_KEY=...
-spec-council review path/to/your-spec.md --config examples/agents.toml --rounds 7
-```
-
-Output:
-
-```
-runs/20261126-221500/
-  00_input_spec.md
-  round_01/reviews.md   round_01/spec.md
-  round_02/...
-  proposed_spec.md      <- marked "PROPOSED SPEC: not final"
+spec-council check examples/rate-limiter-spec.md --diff examples/rate-limiter.diff --config examples/agents.mock.toml
 ```
 
 ## Config
 
+`review` and `check` look for `--config`, then `.spec-council.toml` in the current folder, then fall back to a built-in default: three reviewers through the local `claude` CLI (`provider = "claude-cli"`, tools turned off).
+
 ```toml
 [run]
-rounds = 7
+rounds = 3
 stop_on_consensus = true
 
 [[agents]]
 name = "Security reviewer"
 role = "Find security, privacy and abuse risks. Think like an attacker."
-provider = "anthropic"
+provider = "anthropic"          # anthropic | openai | gemini | claude-cli | mock
 model = "claude-sonnet-4-5"
-
-[[agents]]
-name = "Implementer"
-role = "Check that an engineer could build this without guessing."
-provider = "openai"
-model = "gpt-4o"
 
 [editor]
 provider = "anthropic"
 model = "claude-sonnet-4-5"
+
+[check]
+mode = "council"                # every agent votes; "single" uses one model
 ```
 
-Model names change often. Use the ones your accounts have access to.
+Providers use plain HTTP (no SDKs) with `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY`. Model names change often; use the ones your accounts have. See `examples/spec-council.toml` and `examples/agents.toml`.
 
-## How a round works
+## How a review round works
 
-1. Every reviewer reads the current spec and answers with `VERDICT: APPROVE` or `VERDICT: REVISE`, followed by concrete issues.
+1. Every reviewer reads the current spec and answers `VERDICT: APPROVE` or `VERDICT: REVISE`, followed by concrete issues.
 2. If everyone approves, the run stops (unless `stop_on_consensus = false`).
 3. Otherwise the editor gets the spec plus all reviews and returns a revised spec.
+
+Each round writes its reviews and revised spec to `runs/<timestamp>/round_XX/`, and the result goes to `proposed_spec.md`, marked "PROPOSED SPEC: not final".
+
+## CI
+
+`examples/github/spec-check.yml` posts a check as a PR comment when the PR description contains a line like `Spec: specs/rate-limiter.md`. It needs an API-key provider in `.spec-council.toml`; the diff is untrusted input to the models, so use the comment as advice rather than a merge gate.
 
 ## Tests
 
@@ -94,7 +145,7 @@ pytest
 
 ## Credits
 
-Inspired by [adversarial-spec](https://github.com/zscole/adversarial-spec) by zscole, a Claude Code plugin where several LLMs debate a spec until they agree. spec-council is an independent implementation: a standalone CLI with configurable reviewer roles, a separate editor step, per-round output and a proposed spec that always goes to human review.
+Inspired by [adversarial-spec](https://github.com/zscole/adversarial-spec) by zscole, a Claude Code plugin where several LLMs debate a spec until they agree. spec-council is an independent implementation that adds configurable reviewer roles, a separate editor step, per-round output, spec locking and a compliance check of code against the spec.
 
 ## License
 
