@@ -21,6 +21,7 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
    - `--diff <file>` for a saved diff file (a path, never diff text; `-` reads stdin).
 
    It uses `.spec-council.toml` if present, otherwise three reviewers through the local Claude Code CLI, which vote per requirement. The first line on stderr says what was checked.
+   Reports go to `runs/`, which the check never counts as part of the change. If `runs/` is not in `.gitignore`, suggest adding it.
 3. Show the user the summary line and every requirement that is not covered, plus anything listed under "Changes the spec did not ask for".
 4. Treat the result as an assessment, not a verdict. Verify a "missing" by looking at the code before telling the user it is missing; reviewers only see the diff.
 5. Offer to fix the gaps, or to update the spec if the user decides the code is right and the spec should change (then it must be locked again).

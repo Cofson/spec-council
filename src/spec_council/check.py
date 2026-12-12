@@ -24,6 +24,8 @@ from .spec import Spec, requirements_hash
 STATUSES = ("missing", "partial", "covered", "not_applicable")  # weakest first
 ICON = {"covered": "✅ covered", "partial": "🟡 partial", "missing": "❌ missing", "not_applicable": "➖ n/a"}
 MAX_DIFF_CHARS = 120_000
+MAX_SCOPE_SHOWN = 8
+OUTPUT_DIRS = ("runs/",)  # spec-council's own reports; never part of the change
 REQ_ID_RE = re.compile(r"\bREQ-\d{1,4}\b")
 
 CHECK_SYSTEM = """You are {name}, checking whether a code change implements a specification.
@@ -37,7 +39,11 @@ and a unified diff. For EVERY requirement decide:
 - "not_applicable": the requirement cannot be judged from code (e.g. a process rule)
 Judge only from the diff. Do not assume code exists outside it.
 Also list changes in the diff that no requirement asks for (scope creep),
-especially anything that touches a non-goal.
+especially anything that touches a non-goal. At most 5 items, most important first,
+one item per distinct change. Do not list tests or docs that only follow a change
+you already listed, and do not list the spec itself.
+The prompt says where the diff comes from (commits, or uncommitted work);
+do not claim files were committed when the diff is uncommitted work.
 
 Answer with JSON only, no prose, in exactly this shape:
 {{"requirements": [{{"id": "REQ-001", "status": "covered", "evidence": "file.py: function f", "note": ""}}],
@@ -83,7 +89,7 @@ class Checker:
         return parse_json(text), text
 
 
-def build_prompt(spec: Spec, diff: str) -> tuple[str, bool]:
+def build_prompt(spec: Spec, diff: str, source: str = "") -> tuple[str, bool]:
     truncated = len(diff) > MAX_DIFF_CHARS
     if truncated:
         diff = diff[:MAX_DIFF_CHARS] + "\n[... diff truncated ...]\n"
@@ -93,7 +99,8 @@ def build_prompt(spec: Spec, diff: str) -> tuple[str, bool]:
         reqs.append(f"- {r.id}: {r.text}{crit}")
     non_goals = _section(spec, ("non-goals", "non goals", "out of scope"))
     prompt = (
-        f"Spec: {spec.title}\n\n<requirements>\n" + "\n".join(reqs) + "\n</requirements>\n\n"
+        f"Spec: {spec.title}\n"
+        f"Diff source: {source or 'not stated'}\n\n<requirements>\n" + "\n".join(reqs) + "\n</requirements>\n\n"
         f"<non_goals>\n{non_goals or '(none listed)'}\n</non_goals>\n\n"
         f"<diff>\n{diff}\n</diff>"
     )
@@ -170,18 +177,44 @@ def combine(spec: Spec, answers: list[tuple[str, dict]], referenced: set[str]) -
         results.append(
             ReqResult(req.id, req.text, status, dict(votes), _dedupe(evidence), notes, req.id in referenced)
         )
-    scope: list[dict] = []
-    seen = set()
-    for who, data in answers:
-        for item in data.get("out_of_scope", []) or []:
-            if not isinstance(item, dict) or not item.get("summary"):
-                continue
-            key = item["summary"].strip().lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            scope.append({"summary": item["summary"].strip(), "files": item.get("files", []), "by": who})
+    scope = _cluster_scope(answers)
     return results, scope
+
+
+_WORD_RE = re.compile(r"[a-z0-9_.]{3,}")
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD_RE.findall(text.lower()))
+
+
+def _cluster_scope(answers: list[tuple[str, dict]]) -> list[dict]:
+    """Merge out-of-scope items that several reviewers describe in different words.
+
+    Two items are the same change when they share files and some wording, or when
+    their wording overlaps strongly. Clusters raised by more reviewers come first.
+    """
+    clusters: list[dict] = []
+    for who, data in answers:
+        for item in (data.get("out_of_scope") or [])[:10]:
+            if not isinstance(item, dict) or not str(item.get("summary", "")).strip():
+                continue
+            summary = str(item["summary"]).strip()
+            files = {f for f in (item.get("files") or []) if isinstance(f, str)}
+            words = _words(summary)
+            for c in clusters:
+                inter = len(words & c["words"])
+                jac = inter / max(1, len(words | c["words"]))
+                if (files and files & c["files"] and jac >= 0.2) or jac >= 0.5:
+                    c["files"] |= files
+                    c["words"] |= words
+                    if who not in c["by"]:
+                        c["by"].append(who)
+                    break
+            else:
+                clusters.append({"summary": summary, "files": files, "words": words, "by": [who]})
+    clusters.sort(key=lambda c: -len(c["by"]))
+    return [{"summary": c["summary"], "files": sorted(c["files"]), "by": c["by"]} for c in clusters]
 
 
 def _dedupe(items: list[str]) -> list[str]:
@@ -198,12 +231,12 @@ def referenced_ids(diff: str, messages: str = "") -> set[str]:
     return set(REQ_ID_RE.findall(added + "\n" + messages))
 
 
-def run_check(spec: Spec, diff: str, checkers: list[Checker], messages: str = "") -> CheckReport:
+def run_check(spec: Spec, diff: str, checkers: list[Checker], messages: str = "", source: str = "") -> CheckReport:
     if not spec.requirements:
         raise ValueError("The spec has no requirements with IDs (e.g. '- REQ-001: ...'). Run 'spec-council lint'.")
     if not diff.strip():
         raise ValueError("The diff is empty: nothing to check.")
-    prompt, truncated = build_prompt(spec, diff)
+    prompt, truncated = build_prompt(spec, diff, source)
     answers, raw = [], {}
     for c in checkers:
         data, text = c.assess(prompt)
@@ -249,7 +282,7 @@ def worktree_diff(cwd: Path | None = None, exclude: tuple[str, ...] = ()) -> str
     untracked = _git("ls-files", "--others", "--exclude-standard", "-z", cwd=cwd).split("\0")
     root = Path(cwd or ".")
     for name in sorted(n for n in untracked if n):
-        if name in exclude:
+        if name in exclude or name.startswith(OUTPUT_DIRS):
             continue
         path = root / name
         try:
@@ -353,9 +386,15 @@ def to_markdown(report: CheckReport) -> str:
     lines.append("")
     if report.out_of_scope:
         lines.append("### Changes the spec did not ask for")
-        for item in report.out_of_scope:
+        multi = len(report.reviewers) > 1
+        for item in report.out_of_scope[:MAX_SCOPE_SHOWN]:
             files = ", ".join(f"`{safe_text(f)}`" for f in (item.get("files") or [])[:5] if isinstance(f, str))
-            lines.append(f"- {_cell(item['summary'], 300)}" + (f" ({files})" if files else ""))
+            by = len(item.get("by") or [])
+            who = f" — {by} of {len(report.reviewers)} reviewers" if multi else ""
+            lines.append(f"- {_cell(item['summary'], 300)}" + (f" ({files})" if files else "") + who)
+        hidden = len(report.out_of_scope) - MAX_SCOPE_SHOWN
+        if hidden > 0:
+            lines.append(f"- …and {hidden} more (see the JSON report)")
         lines.append("")
     if report.diff_truncated:
         lines.append(f"> The diff was longer than {MAX_DIFF_CHARS:,} characters and was cut. Requirements in the cut part may show as missing.")
