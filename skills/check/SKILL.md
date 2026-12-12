@@ -1,6 +1,7 @@
 ---
 name: check
 description: Check whether the current code change implements the spec - which requirements are covered, partial or missing, and what changed that the spec did not ask for. Use before opening or merging a PR for spec-driven work.
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
 ---
 
 # Check code against the spec
@@ -11,7 +12,7 @@ description: Check whether the current code change implements the spec - which r
    with a clean tree it compares the branch with `origin/main` / `main`.
 
    ```bash
-   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m spec_council check <spec> --out runs/check.md --json runs/check.json
+   "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" check <spec> --out runs/check.md --json runs/check.json
    ```
 
    Only if the user asks for something specific:

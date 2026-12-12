@@ -1,6 +1,7 @@
 ---
 name: new
 description: Start a new spec for a feature or change, with requirement IDs and acceptance criteria. Use when the user wants to write a spec before code.
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
 ---
 
 # Start a spec
@@ -9,7 +10,7 @@ description: Start a new spec for a feature or change, with requirement IDs and 
 2. Create the file from the template:
 
    ```bash
-   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m spec_council new "<title>"
+   "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" new "<title>"
    ```
 
    This writes `specs/<slug>.md`. Use `--out <path>` if the user named a path.
@@ -21,7 +22,7 @@ description: Start a new spec for a feature or change, with requirement IDs and 
 4. Run the linter and fix every error:
 
    ```bash
-   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m spec_council lint specs/<slug>.md
+   "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" lint specs/<slug>.md
    ```
 
 5. Tell the user the next step: review it with `/spec-council:review`, or lock it with `/spec-council:lock` if they are happy.

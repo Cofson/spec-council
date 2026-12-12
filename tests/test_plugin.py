@@ -35,3 +35,29 @@ def test_every_skill_has_name_and_description():
     for p in skills:
         head = p.read_text().split("---")[1]
         assert f"name: {p.parent.name}" in head and "description:" in head
+
+
+LAUNCHER_RULE = 'Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)'
+
+
+def test_skills_preapprove_the_launcher_and_use_it():
+    for p in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        text = p.read_text()
+        head = text.split("---")[1]
+        assert "allowed-tools:" in head and LAUNCHER_RULE in head, p
+        assert "PYTHONPATH" not in text, p  # one stable command, so the rule matches
+        if p.parent.name != "implement":  # implement hands off to /spec-council:check
+            assert '"${CLAUDE_PLUGIN_ROOT}/scripts/spec-council"' in text.split("---", 2)[2], p
+
+
+def test_launcher_runs_without_install(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    launcher = ROOT / "scripts" / "spec-council"
+    assert os.access(launcher, os.X_OK)
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    out = subprocess.run([sys.executable, str(launcher), "--help"], cwd=tmp_path, env=env,
+                         capture_output=True, text=True)
+    assert out.returncode == 0 and "check" in out.stdout

@@ -1,16 +1,17 @@
 ---
 name: review
 description: Run a multi-agent adversarial review of a spec and produce a proposed revision for the user to accept or reject. Use when the user wants a spec reviewed or hardened before implementation.
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
 ---
 
 # Review a spec
 
 1. Find the spec (argument, or the only file under `specs/`; ask if there are several).
-2. Lint it first and stop on errors: `PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m spec_council lint <spec>`
+2. Lint it first and stop on errors: `"${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" lint <spec>`
 3. Run the review. It uses `.spec-council.toml` if the project has one, otherwise three reviewers through the local Claude Code CLI. This can take several minutes; run it in the background if possible.
 
    ```bash
-   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}/src" python3 -m spec_council review <spec> --out runs/review-latest
+   "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" review <spec> --out runs/review-latest
    ```
 
 4. Read `runs/review-latest/proposed_spec.md` and the `round_XX/reviews.md` files. Show the user:
