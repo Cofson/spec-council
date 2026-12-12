@@ -129,3 +129,47 @@ def test_default_config_is_claude_cli(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     checkers = load_checkers(None)
     assert len(checkers) == 3 and all(c.provider.name == "claude-cli" for c in checkers)
+
+
+def test_markdown_report_neutralises_model_text():
+    evil = json.dumps({
+        "requirements": [{"id": "REQ-001", "status": "covered",
+                          "evidence": "<img src=x onerror=alert(1)> [click](http://evil) @octocat | x"}],
+        "out_of_scope": [{"summary": "<!-- hide --> ![t](http://x/p.png)", "files": ["a`b.py"]}],
+    })
+    report = run_check(SPEC, DIFF, [Checker("x", "y", Canned(evil))])
+    md = to_markdown(report)
+    assert "<img" not in md and "<!-- hide" not in md
+    assert "](http" not in md
+    assert "@octocat" not in md  # zero-width space breaks the mention
+    assert "a'b.py" in md
+
+
+@pytest.mark.parametrize("ref", ["--output=/tmp/x", "-p", "main..evil", "a b", ""])
+def test_git_base_refuses_option_like_refs(ref):
+    from spec_council.check import git_diff
+
+    with pytest.raises(ValueError, match="valid git ref"):
+        git_diff(ref)
+
+
+def test_provider_errors_do_not_leak_keys(monkeypatch):
+    import io
+    import urllib.error
+    import urllib.request
+
+    from spec_council.providers import ProviderError
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-gemini-key-123")
+    seen = {}
+
+    def fake_urlopen(req, timeout=0):
+        seen["url"], seen["headers"] = req.full_url, dict(req.header_items())
+        raise urllib.error.HTTPError(req.full_url, 400, "bad", {}, io.BytesIO(b"bad key secret-gemini-key-123"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(ProviderError) as e:
+        make_provider("gemini", "gemini-2.0-flash").complete("s", "p")
+    assert "secret-gemini-key-123" not in str(e.value)
+    assert "key=" not in seen["url"]
+    assert seen["headers"].get("X-goog-api-key") == "secret-gemini-key-123"

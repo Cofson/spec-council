@@ -32,16 +32,20 @@ jobs:
         env:
           BODY: ${{ github.event.pull_request.body }}
         run: |
-          spec=$(printf '%s\n' "$BODY" | sed -n 's/^[Ss]pec:[[:space:]]*\([^[:space:]]*\.md\).*/\1/p' | head -1)
-          if [ -n "$spec" ] && [ -f "$spec" ]; then echo "path=$spec" >> "$GITHUB_OUTPUT"; fi
+          spec=$(printf '%s\n' "$BODY" | sed -n 's/^[Ss]pec:[[:space:]]*\([A-Za-z0-9._/-]*\.md\).*/\1/p' | head -1)
+          # Only a relative path inside the repo: no absolute paths, no "..", no symlinks.
+          case "$spec" in ""|/*|*..*) exit 0 ;; esac
+          if [ -f "$spec" ] && [ ! -L "$spec" ]; then echo "path=$spec" >> "$GITHUB_OUTPUT"; fi
       - name: Run spec-council check
         if: steps.spec.outputs.path != ''
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SPEC: ${{ steps.spec.outputs.path }}
           BASE: origin/${{ github.base_ref }}
+          SPEC_COUNCIL_REF: v0.2.0
         run: |
-          pip install "git+https://github.com/cofson/spec-council"
+          # Pin to a release tag or commit SHA you have reviewed, not a moving branch.
+          pip install "git+https://github.com/cofson/spec-council@${SPEC_COUNCIL_REF}"
           spec-council check "$SPEC" --config .spec-council.toml --base "$BASE" --out spec-check.md
       - name: Comment on the PR
         if: steps.spec.outputs.path != ''

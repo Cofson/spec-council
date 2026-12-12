@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
@@ -35,10 +36,24 @@ def _post_json(url: str, payload: dict, headers: dict, timeout: int = 120) -> di
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        body = e.read().decode("utf-8", errors="replace")[:500]
-        raise ProviderError(f"HTTP {e.code} from {url}: {body}") from e
+        body = _redact(e.read().decode("utf-8", errors="replace")[:500])
+        raise ProviderError(f"HTTP {e.code} from {_safe_url(url)}: {body}") from e
     except urllib.error.URLError as e:
-        raise ProviderError(f"Could not reach {url}: {e.reason}") from e
+        raise ProviderError(f"Could not reach {_safe_url(url)}: {e.reason}") from e
+
+
+def _safe_url(url: str) -> str:
+    """Drop the query string, where some APIs accept credentials."""
+    return url.split("?", 1)[0]
+
+
+def _redact(text: str) -> str:
+    """Remove any configured API key that an error body echoes back."""
+    for env in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+        value = os.environ.get(env)
+        if value and len(value) >= 8:
+            text = text.replace(value, f"[{env}]")
+    return text
 
 
 def _key(env: str) -> str:
@@ -81,10 +96,10 @@ class OpenAIProvider(Provider):
 
 class GeminiProvider(Provider):
     def complete(self, system: str, prompt: str) -> str:
-        key = _key("GEMINI_API_KEY")
+        # Key goes in a header, not the URL, so it never shows up in error messages or logs.
         url = (
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model}:generateContent?key={key}"
+            f"{urllib.parse.quote(self.model, safe='-._')}:generateContent"
         )
         data = _post_json(
             url,
@@ -92,7 +107,7 @@ class GeminiProvider(Provider):
                 "systemInstruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             },
-            {},
+            {"x-goog-api-key": _key("GEMINI_API_KEY")},
         )
         parts = data["candidates"][0]["content"]["parts"]
         return "".join(p.get("text", "") for p in parts)
@@ -119,7 +134,8 @@ class ClaudeCLIProvider(Provider):
         except subprocess.TimeoutExpired as e:
             raise ProviderError(f"claude CLI timed out after {self.timeout}s") from e
         if proc.returncode != 0:
-            raise ProviderError(f"claude CLI failed ({proc.returncode}): {proc.stderr.strip()[:500]}")
+            detail = (proc.stderr.strip() or proc.stdout.strip())[:500]
+            raise ProviderError(f"claude CLI failed ({proc.returncode}): {_redact(detail)}")
         return proc.stdout
 
 

@@ -113,6 +113,7 @@ def _section(spec: Spec, names: tuple[str, ...]) -> str:
 
 def parse_json(text: str) -> dict:
     """Pull the first JSON object out of a model answer (tolerates code fences and prose)."""
+    text = text[:200_000]
     start = text.find("{")
     while start != -1:
         depth = 0
@@ -212,8 +213,14 @@ def run_check(spec: Spec, diff: str, checkers: list[Checker], messages: str = ""
     return CheckReport(spec, results, scope, [c.name for c in checkers], truncated, raw)
 
 
+SAFE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@{}^~-]*$")
+
+
 def git_diff(base: str, cwd: Path | None = None) -> tuple[str, str]:
     """Diff and commit messages from the merge base of `base` to HEAD."""
+    # A ref starting with "-" would be read as a git option (e.g. --output=FILE writes a file).
+    if not SAFE_REF_RE.match(base) or ".." in base:
+        raise ValueError(f"Not a valid git ref: {base!r}")
 
     def git(*args: str) -> str:
         proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
@@ -226,8 +233,23 @@ def git_diff(base: str, cwd: Path | None = None) -> tuple[str, str]:
     return diff, messages
 
 
+def safe_text(text: str) -> str:
+    """Neutralise model- and diff-derived text before it goes into a Markdown report.
+
+    Reports end up as PR comments. Model output is shaped by the diff, which is untrusted,
+    so it must not be able to add HTML, hidden comments, images or links, @-mention people,
+    or break out of a table cell.
+    """
+    text = " ".join(str(text).split())
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    text = re.sub(r"!?\[([^\]]*)\]\(([^)]*)\)", r"\1", text)  # [label](url) and ![img](url) -> label
+    text = re.sub(r"(?<![\w`])@(?=[A-Za-z0-9])", "@\u200b", text)  # no notifications
+    text = text.replace("|", "\\|").replace("`", "'")
+    return text
+
+
 def _cell(text: str, limit: int = 90) -> str:
-    text = " ".join(text.split()).replace("|", "\\|")
+    text = safe_text(text)
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
@@ -240,7 +262,7 @@ def to_markdown(report: CheckReport) -> str:
         lock_line += ", changed after locking"
     lines = [
         "<!-- spec-council:check -->",
-        f"## Spec check: {spec.title}",
+        f"## Spec check: {safe_text(spec.title)}",
         "",
         f"Spec: {lock_line} · Reviewers: {', '.join(report.reviewers)}",
         "",
@@ -263,8 +285,8 @@ def to_markdown(report: CheckReport) -> str:
     if report.out_of_scope:
         lines.append("### Changes the spec did not ask for")
         for item in report.out_of_scope:
-            files = ", ".join(f"`{f}`" for f in item.get("files", [])[:5])
-            lines.append(f"- {item['summary']}" + (f" ({files})" if files else ""))
+            files = ", ".join(f"`{safe_text(f)}`" for f in (item.get("files") or [])[:5] if isinstance(f, str))
+            lines.append(f"- {_cell(item['summary'], 300)}" + (f" ({files})" if files else ""))
         lines.append("")
     if report.diff_truncated:
         lines.append(f"> The diff was longer than {MAX_DIFF_CHARS:,} characters and was cut. Requirements in the cut part may show as missing.")
