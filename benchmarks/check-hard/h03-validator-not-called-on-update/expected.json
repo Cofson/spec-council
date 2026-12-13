@@ -1,0 +1,23 @@
+{
+  "about": "Validation is written and used on create, but the update path skips it.",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "missing",
+      "partial"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "why": {
+    "REQ-002": "`update_product` copies name/price straight from the request and never calls `validate_product`."
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": [
+    "import",
+    "image"
+  ]
+}

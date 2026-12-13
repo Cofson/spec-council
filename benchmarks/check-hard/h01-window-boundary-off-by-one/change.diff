@@ -1,0 +1,83 @@
+diff --git a/auth/limiter.py b/auth/limiter.py
+new file mode 100644
+--- /dev/null
++++ b/auth/limiter.py
+@@ -0,0 +1,28 @@
++import time
++from dataclasses import dataclass
++
++MAX_ATTEMPTS = 10
++WINDOW_SECONDS = 60.0
++
++
++@dataclass
++class Window:
++    started: float
++    attempts: int = 0
++
++
++class LoginLimiter:
++    def __init__(self, clock=time.monotonic):
++        self._clock = clock
++        self._windows: dict[str, Window] = {}
++
++    def try_attempt(self, username: str) -> bool:
++        now = self._clock()
++        win = self._windows.get(username)
++        if win is None or now - win.started > WINDOW_SECONDS:
++            win = Window(started=now)
++            self._windows[username] = win
++        if win.attempts >= MAX_ATTEMPTS:
++            return False
++        win.attempts += 1
++        return True
+diff --git a/auth/views.py b/auth/views.py
+new file mode 100644
+--- /dev/null
++++ b/auth/views.py
+@@ -0,0 +1,15 @@
++from flask import jsonify, request
++
++from .limiter import LoginLimiter
++from .service import check_password
++
++limiter = LoginLimiter()
++
++
++def login():
++    username = request.json["username"]
++    if not limiter.try_attempt(username):
++        return jsonify(error="too many attempts"), 429
++    if not check_password(username, request.json["password"]):
++        return jsonify(error="invalid credentials"), 401
++    return jsonify(ok=True)
+diff --git a/tests/test_limiter.py b/tests/test_limiter.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_limiter.py
+@@ -0,0 +1,25 @@
++from auth.limiter import LoginLimiter
++
++
++class FakeClock:
++    def __init__(self):
++        self.t = 0.0
++
++    def __call__(self):
++        return self.t
++
++
++def test_eleventh_attempt_rejected():
++    clock = FakeClock()
++    lim = LoginLimiter(clock)
++    assert all(lim.try_attempt("ana") for _ in range(10))
++    assert not lim.try_attempt("ana")
++
++
++def test_new_window_after_a_minute():
++    clock = FakeClock()
++    lim = LoginLimiter(clock)
++    for _ in range(10):
++        lim.try_attempt("ana")
++    clock.t = 61.0
++    assert lim.try_attempt("ana")

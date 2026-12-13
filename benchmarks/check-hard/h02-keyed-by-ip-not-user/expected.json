@@ -1,0 +1,21 @@
+{
+  "about": "The limiter supports per-user keys, but the middleware passes the client IP, so users behind one NAT share a limit.",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "missing",
+      "partial"
+    ],
+    "REQ-003": [
+      "covered",
+      "partial"
+    ]
+  },
+  "why": {
+    "REQ-002": "The middleware keys the quota on `request.client.host` (IP), not the user ID. The store test passes because it uses distinct keys directly."
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": []
+}

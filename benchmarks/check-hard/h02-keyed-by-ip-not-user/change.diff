@@ -1,0 +1,64 @@
+diff --git a/quota/store.py b/quota/store.py
+new file mode 100644
+--- /dev/null
++++ b/quota/store.py
+@@ -0,0 +1,21 @@
++import time
++from collections import defaultdict
++
++HOURLY_LIMIT = 1000
++
++
++class QuotaStore:
++    def __init__(self, clock=time.time):
++        self._clock = clock
++        self._used = defaultdict(int)
++
++    def _bucket(self, key: str) -> tuple[str, int]:
++        return key, int(self._clock() // 3600)
++
++    def consume(self, key: str) -> int | None:
++        """Use one request for `key`. Returns requests left, or None when over quota."""
++        bucket = self._bucket(key)
++        if self._used[bucket] >= HOURLY_LIMIT:
++            return None
++        self._used[bucket] += 1
++        return HOURLY_LIMIT - self._used[bucket]
+diff --git a/quota/middleware.py b/quota/middleware.py
+new file mode 100644
+--- /dev/null
++++ b/quota/middleware.py
+@@ -0,0 +1,19 @@
++from starlette.middleware.base import BaseHTTPMiddleware
++from starlette.responses import JSONResponse
++
++from .store import QuotaStore
++
++store = QuotaStore()
++
++
++class QuotaMiddleware(BaseHTTPMiddleware):
++    async def dispatch(self, request, call_next):
++        if request.user.is_authenticated:
++            key = request.client.host
++            remaining = store.consume(key)
++            if remaining is None:
++                return JSONResponse({"error": "quota exceeded"}, status_code=429)
++            response = await call_next(request)
++            response.headers["X-RateLimit-Remaining"] = str(remaining)
++            return response
++        return await call_next(request)
+diff --git a/tests/test_store.py b/tests/test_store.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_store.py
+@@ -0,0 +1,9 @@
++from quota.store import QuotaStore
++
++
++def test_separate_keys_have_separate_quotas():
++    s = QuotaStore(clock=lambda: 0)
++    for _ in range(1000):
++        s.consume("user-1")
++    assert s.consume("user-1") is None
++    assert s.consume("user-2") == 999

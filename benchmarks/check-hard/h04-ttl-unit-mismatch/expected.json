@@ -1,0 +1,22 @@
+{
+  "about": "Expiry logic is right, but the TTL constant is 30 while timestamps are in seconds: links expire after 30 seconds, not 30 minutes.",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "missing",
+      "partial"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "why": {
+    "REQ-002": "`LINK_TTL = 30` is compared with seconds from time.time(), so links expire after 30 seconds. The tests use 10 s and 10,000 s and never hit the boundary."
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": [
+    "sms"
+  ]
+}

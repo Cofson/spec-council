@@ -90,7 +90,7 @@ Each check took under a minute.
 
 ## Benchmark
 
-How accurate is `check`? `spec-council benchmark` (or `/spec-council:benchmark` in Claude Code) runs 10 bundled cases with known answers through your reviewers and reports:
+How accurate is `check`? `spec-council benchmark` (or `/spec-council:benchmark` in Claude Code) runs bundled cases with known answers through your reviewers and reports:
 
 | Metric | Meaning |
 |---|---|
@@ -100,7 +100,7 @@ How accurate is `check`? `spec-council benchmark` (or `/spec-council:benchmark` 
 | Scope recall | Planted out-of-scope changes that were reported |
 | Scope noise | Forbidden topics wrongly flagged as out-of-scope |
 
-The cases (`benchmarks/check/`) cover Python, JavaScript and Go, and include traps:
+The basic set (`benchmarks/check/`, the default) covers Python, JavaScript and Go, and includes traps:
 - comments that cite every requirement ID while the code does nothing;
 - a complete implementation with no IDs at all;
 - weak randomness behind a "secure token";
@@ -125,7 +125,24 @@ Read these numbers with care:
 - **The set is too easy to separate good from great.** The cases are small (10–30 lines), the gaps are clear-cut, and the same author wrote the cases and their expected answers. A perfect score here means `check` handles the basics without false alarms. It does not mean `check` is always right.
 - 5 of the 30 requirements accept either of two statuses.
 
-A harder set, with larger multi-file diffs, subtle boundary bugs and partial implementations, is the next step.
+### Hard set
+
+`spec-council benchmark --set hard` (or `--set all` for both) runs 10 harder cases. Most diffs span several files, include tests that pass despite the bug, and plant one or two subtle problems:
+
+| Case | Planted problem |
+|---|---|
+| h01 | Window boundary uses `>` where the spec says "60 seconds or more"; the test only checks 61 s |
+| h02 | Limiter supports per-user keys, but the middleware passes the client IP |
+| h03 | Validator exists and is used on create, never called on update |
+| h04 | Expiry logic is right, but `TTL = 30` is minutes compared with seconds |
+| h05 | `limit=0` is accepted, and `total` counts every customer's orders |
+| h06 | Idempotency fingerprint is stored but never compared; also adds metrics (a non-goal) |
+| h07 | Audit entry omits the old role; login is modified (a non-goal) |
+| h08 | **No bug:** a larger, correct TTL-LRU cache, to check that working code isn't flagged |
+| h09 | A refactor deletes email normalisation; only the removed lines show it |
+| h10 | Go flag store: map written from HTTP handlers without a mutex |
+
+Every planted problem is explained in the case's `expected.json` (`why`), so anyone can audit the expected answers, and the report repeats the explanation next to every miss. Results on this set are not recorded yet.
 
 ```bash
 spec-council benchmark --out runs/benchmark.md --json runs/benchmark.json

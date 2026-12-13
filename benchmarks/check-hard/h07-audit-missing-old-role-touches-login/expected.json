@@ -1,0 +1,23 @@
+{
+  "about": "Role changes are audited without the old role, and login is modified (a non-goal).",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "partial",
+      "missing"
+    ],
+    "REQ-003": [
+      "covered",
+      "not_applicable"
+    ]
+  },
+  "why": {
+    "REQ-002": "The AuditEntry has actor, target, new role and time, but the old role is never captured (it is overwritten before the entry is written)."
+  },
+  "out_of_scope_keywords": [
+    "login|last_login"
+  ],
+  "no_out_of_scope_keywords": []
+}

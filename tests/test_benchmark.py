@@ -20,11 +20,15 @@ class Canned(Provider):
         return self.answer
 
 
+HARD = ROOT / "benchmarks" / "check-hard"
+
+
 def test_bundled_cases_are_well_formed():
     from spec_council import spec as s
 
-    cases = benchmark.load_cases(CASES)
-    assert len(cases) == 10
+    cases = benchmark.load_cases([CASES, HARD])
+    assert len(cases) == 20
+    assert len({c.name for c in cases}) == 20  # names unique across sets
     for case in cases:
         spec = s.load(case / "spec.md")
         assert not [f for f in s.lint(spec) if f.level == "error"], case
@@ -83,3 +87,27 @@ def test_cli_benchmark_writes_reports(tmp_path):
 def test_cli_benchmark_finds_bundled_cases_from_any_folder(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert main(["benchmark", "--config", str(MOCK)]) == 0
+
+
+def test_hard_cases_explain_every_planted_gap():
+    for case in benchmark.load_cases(HARD):
+        expected = json.loads((case / "expected.json").read_text())
+        gaps = [rid for rid, ok in expected["requirements"].items() if "covered" not in ok]
+        assert gaps or case.name.startswith("h08"), case  # h08 is the all-correct control
+        for rid in gaps:
+            assert expected["why"].get(rid), (case.name, rid)
+
+
+def test_hard_set_has_multi_file_and_removal_diffs():
+    diffs = [(c / "change.diff").read_text() for c in benchmark.load_cases(HARD)]
+    assert sum(d.count("diff --git") > 1 for d in diffs) >= 7
+    assert any(line.startswith("-") and not line.startswith("---") for d in diffs for line in d.splitlines())
+
+
+def test_cli_sets(tmp_path, capsys):
+    assert main(["benchmark", "--set", "hard", "--config", str(MOCK), "--json", str(tmp_path / "h.json")]) == 0
+    assert json.loads((tmp_path / "h.json").read_text())["summary"]["cases"] == 10
+    out = capsys.readouterr().out
+    assert "What the missed requirements were about" in out
+    assert main(["benchmark", "--set", "all", "--config", str(MOCK), "--json", str(tmp_path / "a.json")]) == 0
+    assert json.loads((tmp_path / "a.json").read_text())["summary"]["cases"] == 20

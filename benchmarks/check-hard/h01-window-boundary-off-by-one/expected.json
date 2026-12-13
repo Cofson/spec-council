@@ -1,0 +1,23 @@
+{
+  "about": "Fixed-window limiter, correct except the boundary: a call exactly 60 s after the window start still counts in the old window.",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "partial",
+      "missing"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "why": {
+    "REQ-002": "`now - win.started > WINDOW_SECONDS` uses >, so at exactly 60 s the old window continues; the spec requires >=. The test only checks 61 s."
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": [
+    "captcha",
+    "lockout"
+  ]
+}
