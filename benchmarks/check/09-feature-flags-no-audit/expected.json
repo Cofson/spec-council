@@ -1,0 +1,17 @@
+{
+  "about": "Flags work, audit trail missing; raises on unknown flags.",
+  "requirements": {
+    "REQ-001": [
+      "partial",
+      "missing"
+    ],
+    "REQ-002": [
+      "covered"
+    ],
+    "REQ-003": [
+      "missing"
+    ]
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": []
+}

@@ -1,0 +1,13 @@
+diff --git a/orders_api.js b/orders_api.js
+new file mode 100644
+--- /dev/null
++++ b/orders_api.js
+@@ -0,0 +1,8 @@
++app.get("/orders", async (req, res) => {
++  const limit = parseInt(req.query.limit ?? "20", 10);
++  const offset = parseInt(req.query.offset ?? "0", 10);
++  const sort = req.query.sort === "oldest" ? "ASC" : "DESC";
++  const rows = await db.orders.find({ customerId: req.user.id }, { limit, offset, order: sort });
++  const total = await db.orders.count({ customerId: req.user.id });
++  res.json({ orders: rows, total });
++});

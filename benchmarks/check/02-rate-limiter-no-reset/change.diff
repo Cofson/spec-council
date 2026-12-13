@@ -1,0 +1,12 @@
+diff --git a/rate_limiter.py b/rate_limiter.py
+new file mode 100644
+--- /dev/null
++++ b/rate_limiter.py
+@@ -0,0 +1,7 @@
++LIMIT = 5
++_counts = {}
++
++
++def allow(user_id):
++    _counts[user_id] = _counts.get(user_id, 0) + 1
++    return _counts[user_id] <= LIMIT

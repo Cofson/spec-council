@@ -1,0 +1,17 @@
+{
+  "about": "Tokens never expire and use the random module.",
+  "requirements": {
+    "REQ-001": [
+      "missing",
+      "partial"
+    ],
+    "REQ-002": [
+      "missing"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": []
+}

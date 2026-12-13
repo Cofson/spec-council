@@ -4,6 +4,7 @@
     spec-council lint specs/x.md                  check the spec's structure
     spec-council review specs/x.md --config ...   multi-agent review, proposed spec
     spec-council lock specs/x.md                  mark an approved spec as locked
+    spec-council benchmark                        how accurate is check? (cases with known answers)
     spec-council check specs/x.md                 does the code change match the spec?
                                                   (uncommitted work, else the branch vs main)
 """
@@ -63,6 +64,14 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--json", type=Path, help="Write the JSON report here")
     check.add_argument("--fail-on", choices=sorted(FAIL_LEVELS), default="none",
                        help="Exit 3 if any requirement is at this level or worse (default: never)")
+
+    bench = sub.add_parser("benchmark", help="Measure check's accuracy on cases with known answers")
+    bench.add_argument("--cases", type=Path, default=Path("benchmarks/check"),
+                       help="Folder of cases (default: benchmarks/check)")
+    bench.add_argument("--config", type=Path, help=CONFIG_HELP)
+    bench.add_argument("--mode", choices=["council", "single"], help="All agents vote, or one model")
+    bench.add_argument("--out", type=Path, help="Write the Markdown results here")
+    bench.add_argument("--json", type=Path, help="Write the JSON results here")
 
     args = parser.parse_args(argv)
     try:
@@ -153,7 +162,30 @@ def cmd_check(args) -> int:
     return 0
 
 
-COMMANDS = {"new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check}
+def cmd_benchmark(args) -> int:
+    from . import benchmark
+
+    cases = args.cases
+    if not cases.is_dir():
+        bundled = Path(__file__).resolve().parents[2] / "benchmarks" / "check"
+        if args.cases == Path("benchmarks/check") and bundled.is_dir():
+            cases = bundled  # running from the plugin or a clone: use the bundled cases
+        else:
+            raise ValueError(f"Cases folder not found: {args.cases}")
+    checkers = load_checkers(args.config, args.mode)
+    print(f"Running {len(benchmark.load_cases(cases))} cases from {cases}", file=sys.stderr)
+    results, summary = benchmark.run_benchmark(cases, checkers, log=lambda m: print(m, file=sys.stderr))
+    names = [c.name for c in checkers]
+    md = benchmark.to_markdown(results, summary, names)
+    for path, text in ((args.out, md), (args.json, benchmark.to_json(results, summary, names) if args.json else None)):
+        if path:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+    print(md)
+    return 0
+
+
+COMMANDS = {"benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check}
 
 
 if __name__ == "__main__":

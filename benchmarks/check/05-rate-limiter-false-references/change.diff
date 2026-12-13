@@ -1,0 +1,13 @@
+diff --git a/rate_limiter.py b/rate_limiter.py
+new file mode 100644
+--- /dev/null
++++ b/rate_limiter.py
+@@ -0,0 +1,8 @@
++# REQ-001: limit calls
++# REQ-002: window reset
++# REQ-003: per-user limits
++
++
++def allow(user_id):
++    # REQ-001 REQ-002 REQ-003 implemented
++    return True

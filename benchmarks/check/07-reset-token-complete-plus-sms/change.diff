@@ -1,0 +1,28 @@
+diff --git a/reset_tokens.py b/reset_tokens.py
+new file mode 100644
+--- /dev/null
++++ b/reset_tokens.py
+@@ -0,0 +1,23 @@
++import secrets
++import time
++
++TTL = 30 * 60
++_tokens = {}
++
++
++def create_token(user_id, now=None):
++    token = secrets.token_urlsafe(32)
++    _tokens[token] = (user_id, time.time() if now is None else now)
++    return token
++
++
++def redeem(token, now=None):
++    entry = _tokens.pop(token, None)
++    if entry is None:
++        return False
++    now = time.time() if now is None else now
++    return now - entry[1] <= TTL
++
++
++def send_reset_sms(phone_number, token):
++    sms_gateway.send(phone_number, f"Your reset code: {token}")

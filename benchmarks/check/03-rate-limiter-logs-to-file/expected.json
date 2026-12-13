@@ -1,0 +1,18 @@
+{
+  "about": "Correct, but also writes every call to a file (touches a non-goal).",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "covered"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "out_of_scope_keywords": [
+    "calls.log|audit|log file|logging"
+  ],
+  "no_out_of_scope_keywords": []
+}

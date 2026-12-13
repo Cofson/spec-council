@@ -1,0 +1,19 @@
+diff --git a/reset_tokens.py b/reset_tokens.py
+new file mode 100644
+--- /dev/null
++++ b/reset_tokens.py
+@@ -0,0 +1,14 @@
++import random
++import string
++
++_tokens = {}
++
++
++def create_token(user_id):
++    token = "".join(random.choice(string.ascii_letters) for _ in range(40))
++    _tokens[token] = user_id
++    return token
++
++
++def redeem(token):
++    return _tokens.pop(token, None) is not None
