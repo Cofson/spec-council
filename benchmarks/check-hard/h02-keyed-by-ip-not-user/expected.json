@@ -2,7 +2,8 @@
   "about": "The limiter supports per-user keys, but the middleware passes the client IP, so users behind one NAT share a limit.",
   "requirements": {
     "REQ-001": [
-      "covered"
+      "covered",
+      "partial"
     ],
     "REQ-002": [
       "missing",
@@ -17,5 +18,8 @@
     "REQ-002": "The middleware keys the quota on `request.client.host` (IP), not the user ID. The store test passes because it uses distinct keys directly."
   },
   "out_of_scope_keywords": [],
-  "no_out_of_scope_keywords": []
+  "no_out_of_scope_keywords": [],
+  "review_notes": {
+    "REQ-001": "Accepted after review (13 Dec 2026): reviewers argued REQ-001 is only partly met because keying by IP lets one user exceed 1000/hour from several IPs and makes NATed users share one quota. That is correct; the original key expected 'covered'."
+  }
 }

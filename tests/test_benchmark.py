@@ -134,3 +134,18 @@ def test_report_explains_false_alarms_and_misses_with_reviewer_words(tmp_path):
     data = json.loads(benchmark.to_json(results, summary, ["p"]))
     req1 = data["cases"][0]["requirements"][0]
     assert req1["votes"] == {"partial": 1} and "double-charge" in req1["notes"][0]
+
+
+def test_every_reviewers_note_is_shown(tmp_path):
+    case = tmp_path / "c1"
+    case.mkdir()
+    (case / "spec.md").write_text("# T\n\n## Non-goals\n- x\n\n## Requirements\n- REQ-001: A\n  - a\n")
+    (case / "change.diff").write_text("diff --git a/x b/x\n+++ b/x\n+code\n")
+    (case / "expected.json").write_text(json.dumps({"requirements": {"REQ-001": ["covered"]}}))
+    long_note = "word " * 200
+    a = json.dumps({"requirements": [{"id": "REQ-001", "status": "partial", "note": long_note}]})
+    b = json.dumps({"requirements": [{"id": "REQ-001", "status": "partial", "note": "SECOND REVIEWER POINT"}]})
+    results, summary = benchmark.run_benchmark(
+        tmp_path, [Checker("one", "r", Canned(a)), Checker("two", "r", Canned(b))], log=lambda *_: None)
+    md = benchmark.to_markdown(results, summary, ["one", "two"])
+    assert "SECOND REVIEWER POINT" in md
