@@ -1,0 +1,34 @@
+diff --git a/rate_limiter.py b/rate_limiter.py
+new file mode 100644
+--- /dev/null
++++ b/rate_limiter.py
+@@ -0,0 +1,17 @@
++import time
++
++LIMIT = 5
++WINDOW = 60.0
++_state = {}  # user_id -> [window_start, count]
++
++
++def allow(user_id, now=None):
++    now = time.monotonic() if now is None else now
++    entry = _state.get(user_id)
++    if entry is None or now - entry[0] >= WINDOW:
++        _state[user_id] = [now, 1]
++        return True
++    if entry[1] < LIMIT:
++        entry[1] += 1
++        return True
++    return False
+diff --git a/audit.py b/audit.py
+new file mode 100644
+--- /dev/null
++++ b/audit.py
+@@ -0,0 +1,7 @@
++import json
++import time
++
++
++def log_call(user_id, allowed):
++    with open("calls.log", "a") as f:
++        f.write(json.dumps({"user": user_id, "allowed": allowed, "t": time.time()}) + "\n")

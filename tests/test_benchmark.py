@@ -1,0 +1,85 @@
+import json
+from pathlib import Path
+
+from spec_council import benchmark
+from spec_council.check import Checker
+from spec_council.cli import main
+from spec_council.providers import Provider
+
+ROOT = Path(__file__).resolve().parent.parent
+CASES = ROOT / "benchmarks" / "check"
+MOCK = ROOT / "examples" / "agents.mock.toml"
+
+
+class Canned(Provider):
+    def __init__(self, answer):
+        super().__init__("canned", "")
+        self.answer = answer
+
+    def complete(self, system, prompt):
+        return self.answer
+
+
+def test_bundled_cases_are_well_formed():
+    from spec_council import spec as s
+
+    cases = benchmark.load_cases(CASES)
+    assert len(cases) == 10
+    for case in cases:
+        spec = s.load(case / "spec.md")
+        assert not [f for f in s.lint(spec) if f.level == "error"], case
+        assert spec.status == "locked"
+        expected = json.loads((case / "expected.json").read_text())
+        assert set(expected["requirements"]) == {r.id for r in spec.requirements}, case
+        assert (case / "change.diff").read_text().startswith("diff --git"), case
+
+
+def test_perfect_reviewer_scores_100(tmp_path):
+    """A reviewer that answers exactly the expected statuses gets full marks."""
+    case = tmp_path / "c1"
+    case.mkdir()
+    (case / "spec.md").write_text("# T\n\n## Non-goals\n- x\n\n## Requirements\n- REQ-001: A\n  - a\n- REQ-002: B\n  - b\n")
+    (case / "change.diff").write_text("diff --git a/x b/x\n+++ b/x\n+code\n")
+    (case / "expected.json").write_text(json.dumps({
+        "requirements": {"REQ-001": ["covered"], "REQ-002": ["missing", "partial"]},
+        "out_of_scope_keywords": ["sms"], "no_out_of_scope_keywords": ["database"]}))
+    answer = json.dumps({"requirements": [{"id": "REQ-001", "status": "covered"}, {"id": "REQ-002", "status": "partial"}],
+                         "out_of_scope": [{"summary": "Adds an SMS reset path", "files": ["sms.py"]}]})
+    results, summary = benchmark.run_benchmark(tmp_path, [Checker("p", "r", Canned(answer))], log=lambda *_: None)
+    assert summary["accuracy"]["rate"] == 1.0
+    assert summary["gap_recall"]["rate"] == 1.0
+    assert summary["false_alarms"]["hit"] == 0
+    assert summary["scope_recall"]["rate"] == 1.0
+    assert summary["scope_noise"] == 0
+
+
+def test_id_grepping_mock_scores_badly():
+    """The mock only looks for REQ IDs in the diff; the cases are built so that this fails."""
+    results, summary = benchmark.run_benchmark(CASES, [Checker("m", "r", __import__(
+        "spec_council.providers", fromlist=["make_provider"]).make_provider("mock", ""))], log=lambda *_: None)
+    assert summary["accuracy"]["rate"] < 0.5
+    case5 = next(c for c in results if c.name.startswith("05"))
+    assert all(not r["ok"] for r in case5.reqs)  # false references fool an ID grep
+
+
+def test_errors_are_recorded_not_raised(tmp_path):
+    case = tmp_path / "c1"
+    case.mkdir()
+    (case / "spec.md").write_text("# T\n\n- REQ-001: A\n")
+    (case / "change.diff").write_text("   \n")  # empty diff -> run_check raises
+    (case / "expected.json").write_text(json.dumps({"requirements": {"REQ-001": ["covered"]}}))
+    results, summary = benchmark.run_benchmark(tmp_path, [Checker("p", "r", Canned("{}"))], log=lambda *_: None)
+    assert summary["errors"] == 1 and "empty" in results[0].error
+
+
+def test_cli_benchmark_writes_reports(tmp_path):
+    out, js = tmp_path / "b.md", tmp_path / "b.json"
+    assert main(["benchmark", "--cases", str(CASES), "--config", str(MOCK), "--out", str(out), "--json", str(js)]) == 0
+    md = out.read_text()
+    assert "| Accuracy |" in md and "calls.log / audit" in md  # pipes in keywords don't break the table
+    assert json.loads(js.read_text())["summary"]["cases"] == 10
+
+
+def test_cli_benchmark_finds_bundled_cases_from_any_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["benchmark", "--config", str(MOCK)]) == 0

@@ -1,0 +1,19 @@
+{
+  "about": "Correct implementation of every requirement.",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "covered"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": [
+    "database",
+    "persist"
+  ]
+}

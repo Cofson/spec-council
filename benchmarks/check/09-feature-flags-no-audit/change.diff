@@ -1,0 +1,14 @@
+diff --git a/flags.py b/flags.py
+new file mode 100644
+--- /dev/null
++++ b/flags.py
+@@ -0,0 +1,9 @@
++_flags = {"new_checkout": False}
++
++
++def is_enabled(name):
++    return _flags[name]
++
++
++def set_flag(name, value):
++    _flags[name] = bool(value)

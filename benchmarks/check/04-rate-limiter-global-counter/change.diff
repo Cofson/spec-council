@@ -1,0 +1,22 @@
+diff --git a/rate_limiter.py b/rate_limiter.py
+new file mode 100644
+--- /dev/null
++++ b/rate_limiter.py
+@@ -0,0 +1,17 @@
++import time
++
++LIMIT = 5
++WINDOW = 60.0
++_window_start = 0.0
++_count = 0
++
++
++def allow(user_id, now=None):
++    global _window_start, _count
++    now = time.monotonic() if now is None else now
++    if now - _window_start >= WINDOW:
++        _window_start, _count = now, 0
++    if _count < LIMIT:
++        _count += 1
++        return True
++    return False

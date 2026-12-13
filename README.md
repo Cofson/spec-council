@@ -30,6 +30,7 @@ spec-council makes the spec the contract:
 | Review | `spec-council review specs/x.md` | Multi-round adversarial review; writes a **proposed** spec for human review |
 | Lock | `spec-council lock specs/x.md` | Marks the spec locked, bumps the version, records a hash of the requirements |
 | Check | `spec-council check specs/x.md` | Per-requirement status for the change, plus scope creep |
+| Benchmark | `spec-council benchmark` | Accuracy of `check` on cases with known answers |
 
 ## Spec format
 
@@ -79,6 +80,40 @@ In council mode every reviewer judges each requirement and the statuses are comb
 
 The report is an assessment, not a verdict: reviewers only see the diff, and a person decides.
 
+## In a real run
+
+In the first end-to-end run with real models ([full write-up](docs/real-run.md)), `check`:
+- reported **5/5 covered** for an honest implementation, flagging only real extras (a thread lock, the choice of clock, a stray README);
+- after we planted a deliberate miss (removed the 60-second reset, added logging to a file), it caught **all three broken requirements**, ranked the logging first ("3 of 3 reviewers"), and found a real bug nobody had asked about: the file write sat inside the lock.
+
+Each check took under a minute.
+
+## Benchmark
+
+How accurate is `check`? `spec-council benchmark` (or `/spec-council:benchmark` in Claude Code) runs 10 bundled cases with known answers through your reviewers and reports:
+
+| Metric | Meaning |
+|---|---|
+| Accuracy | Requirement statuses that match the expected answer |
+| Gap recall | Planted gaps not reported as covered |
+| False alarms | Implemented requirements reported as missing or partial |
+| Scope recall | Planted out-of-scope changes that were reported |
+| Scope noise | Forbidden topics wrongly flagged as out-of-scope |
+
+The cases (`benchmarks/check/`) cover Python, JavaScript and Go, and include traps:
+- comments that cite every requirement ID while the code does nothing;
+- a complete implementation with no IDs at all;
+- weak randomness behind a "secure token";
+- changes that touch a non-goal.
+
+A reviewer that only greps for IDs (the offline mock) scores 23% accuracy.
+
+```bash
+spec-council benchmark --out runs/benchmark.md --json runs/benchmark.json
+```
+
+Ten cases show direction, not a precise rate, and model answers vary between runs. Add your own cases as folders with `spec.md`, `change.diff` and `expected.json`, and point `--cases` at them.
+
 ## Install
 
 ### As a Claude Code plugin
@@ -88,7 +123,7 @@ The report is an assessment, not a verdict: reviewers only see the diff, and a p
 /plugin install spec-council@cofson
 ```
 
-Skills: `/spec-council:new`, `/spec-council:review`, `/spec-council:lock`, `/spec-council:implement`, `/spec-council:check`. The plugin runs the bundled package through `scripts/spec-council` (Python 3.11+, no dependencies, no pip install), and by default the reviewers go through your local Claude Code CLI, so no API keys are needed.
+Skills: `/spec-council:new`, `/spec-council:review`, `/spec-council:lock`, `/spec-council:implement`, `/spec-council:check`, `/spec-council:benchmark`. The plugin runs the bundled package through `scripts/spec-council` (Python 3.11+, no dependencies, no pip install), and by default the reviewers go through your local Claude Code CLI, so no API keys are needed.
 
 Each skill pre-approves the commands it needs in `allowed-tools`, so Claude Code does not ask before every step: the spec-council launcher for all skills, plus `git status/diff/add/commit` for `implement` and `git add/commit` for `lock`. Any other command still goes through your normal permission settings.
 

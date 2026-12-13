@@ -1,0 +1,18 @@
+{
+  "about": "No cap on limit, and adds a sort parameter (a non-goal).",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "missing"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "out_of_scope_keywords": [
+    "sort"
+  ],
+  "no_out_of_scope_keywords": []
+}

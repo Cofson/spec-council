@@ -1,0 +1,18 @@
+{
+  "about": "Correct tokens, plus an SMS reset path (a non-goal).",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "covered"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "out_of_scope_keywords": [
+    "sms"
+  ],
+  "no_out_of_scope_keywords": []
+}
