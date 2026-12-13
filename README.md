@@ -142,7 +142,28 @@ Read these numbers with care:
 | h09 | A refactor deletes email normalisation; only the removed lines show it |
 | h10 | Go flag store: map written from HTTP handlers without a mutex |
 
-Every planted problem is explained in the case's `expected.json` (`why`), so anyone can audit the expected answers, and the report repeats the explanation next to every miss. For every miss, false alarm and noisy item, the report also quotes the reviewers' votes, notes and evidence. A false alarm can then be judged on its merits: sometimes the reviewers found a real weakness and the expected answer was too strict. Results on this set are not recorded yet.
+Every planted problem is explained in the case's `expected.json` (`why`), so anyone can audit the expected answers, and the report repeats the explanation next to every miss. For every miss, false alarm and noisy item, the report also quotes the reviewers' votes, notes and evidence. A false alarm can then be judged on its merits: sometimes the reviewers found a real weakness and the expected answer was too strict. **Results** (13 Dec 2026; three reviewers through Claude Code, Opus 5.5; three runs, identical every time):
+
+| Metric | Original answer key | After review |
+|---|---|---|
+| Accuracy | 94% (30/32) | 100% (32/32) |
+| Gap recall | 100% (11/11) | 100% (11/11) |
+| False alarms | 10% (2/19) | 0% (0/17) |
+| Scope recall | 100% (2/2) | 100% (2/2) |
+| Scope noise | 1 | 1 |
+| Time per run | ~4–5 min | |
+
+**Every planted bug was caught, in all three runs.** That includes the boundary off-by-one, the IP-instead-of-user key, the uncalled validator, the minutes/seconds TTL, the refactor that deleted normalisation (visible only in removed lines) and the Go data race.
+
+**The two "false alarms" were the reviewers being right.** Both flagged a REQ-001 the answer key marked as covered:
+- **h02:** keying by IP lets one user exceed 1000 requests/hour from several IPs, and makes users behind one NAT share a quota.
+- **h06:** two *concurrent* requests with the same idempotency key both miss the cache and **both charge the card**. Nobody planted this defect; the reviewers found it.
+
+The answer key now accepts "partial" for both, and `review_notes` in each case's `expected.json` records why. The "after review" column applies the corrected key to the same recorded answers; nothing was re-run to get it.
+
+**The one noisy item stays counted.** In h05, the default `order_by(created_at desc)` was flagged as touching the "No sorting" non-goal, which meant no user-selectable sorting.
+
+These are still 10 cases written by one author, so read the numbers as strong direction rather than a precise rate. A planted bug that the reviewers missed would be the most useful thing to add next.
 
 ```bash
 spec-council benchmark --out runs/benchmark.md --json runs/benchmark.json

@@ -167,8 +167,9 @@ def to_markdown(results: list[CaseResult], summary: dict, reviewers: list[str]) 
         lines.append(f"| {c.name} | {reqs} | {scope or '—'} | {c.seconds:.0f}s |")
     def said(r: dict) -> str:
         votes = ", ".join(f"{k} {v}" for k, v in sorted(r.get("votes", {}).items()))
-        words = "; ".join((r.get("notes") or []) + (r.get("evidence") or []))
-        return (f" Votes: {votes}." if votes else "") + (f" Reviewers said: {_cut(words)}" if words else "")
+        # every reviewer's note, each shortened on its own, so one long note can't hide the others
+        words = " / ".join(_cut(w, 300) for w in (r.get("notes") or []) + (r.get("evidence") or [])[:2])
+        return (f" Votes: {votes}." if votes else "") + (f" Reviewers said: {words}" if words else "")
 
     gaps = [(c.name, r) for c in results for r in c.reqs if not r["ok"] and "covered" not in r["expected"]]
     alarms = [(c.name, r) for c in results for r in c.reqs if not r["ok"] and "covered" in r["expected"]]

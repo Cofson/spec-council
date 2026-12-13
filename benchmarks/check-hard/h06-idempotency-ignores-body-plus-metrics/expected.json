@@ -2,7 +2,8 @@
   "about": "Idempotent replays work, but a different body under the same key is replayed instead of rejected; also adds metrics (a non-goal).",
   "requirements": {
     "REQ-001": [
-      "covered"
+      "covered",
+      "partial"
     ],
     "REQ-002": [
       "missing"
@@ -19,5 +20,8 @@
   ],
   "no_out_of_scope_keywords": [
     "refund"
-  ]
+  ],
+  "review_notes": {
+    "REQ-001": "Accepted after review (13 Dec 2026): reviewers found that two concurrent requests with the same key both miss the cache and both call gateway.charge (no in-flight marker or lock), so 'two identical requests create one charge' fails under concurrency. A real defect the original key missed."
+  }
 }

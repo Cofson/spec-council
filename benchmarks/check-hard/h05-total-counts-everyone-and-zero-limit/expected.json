@@ -23,5 +23,8 @@
   "no_out_of_scope_keywords": [
     "csv",
     "sort"
-  ]
+  ],
+  "review_notes": {
+    "no_out_of_scope_keywords": "Kept after review (13 Dec 2026): reviewers flag the default order_by(created_at desc) as touching the 'No sorting' non-goal. The non-goal means no user-selectable sorting, so this counts as scope noise."
+  }
 }
