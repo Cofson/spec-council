@@ -185,7 +185,12 @@ _WORD_RE = re.compile(r"[a-z0-9_.]{3,}")
 
 
 def _words(text: str) -> set[str]:
-    return set(_WORD_RE.findall(text.lower()))
+    return {w.strip(".") for w in _WORD_RE.findall(text.lower())} - {""}
+
+
+def _code_tokens(words: set[str]) -> set[str]:
+    """Identifiers such as time.monotonic, _state or calls.log: strong evidence of the same change."""
+    return {w for w in words if "." in w or "_" in w}
 
 
 def _cluster_scope(answers: list[tuple[str, dict]]) -> list[dict]:
@@ -205,7 +210,9 @@ def _cluster_scope(answers: list[tuple[str, dict]]) -> list[dict]:
             for c in clusters:
                 inter = len(words & c["words"])
                 jac = inter / max(1, len(words | c["words"]))
-                if (files and files & c["files"] and jac >= 0.2) or jac >= 0.5:
+                same_code = bool(_code_tokens(words) & _code_tokens(c["words"]))
+                same_files = bool(files and files & c["files"])
+                if (same_files and (jac >= 0.2 or same_code)) or (same_code and jac >= 0.15) or jac >= 0.5:
                     c["files"] |= files
                     c["words"] |= words
                     if who not in c["by"]:
@@ -361,7 +368,8 @@ def safe_text(text: str) -> str:
     or break out of a table cell.
     """
     text = " ".join(str(text).split())
-    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    # "<" is enough to stop HTML tags and comments; leaving ">" readable keeps "->" and "a > b" intact.
+    text = text.replace("&", "&amp;").replace("<", "&lt;")
     text = re.sub(r"!?\[([^\]]*)\]\(([^)]*)\)", r"\1", text)  # [label](url) and ![img](url) -> label
     text = re.sub(r"(?<![\w`])@(?=[A-Za-z0-9])", "@\u200b", text)  # no notifications
     text = text.replace("|", "\\|").replace("`", "'")

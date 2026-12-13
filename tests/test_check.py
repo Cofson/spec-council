@@ -318,3 +318,24 @@ def test_spec_committed_on_branch_is_not_part_of_the_change(tmp_path, monkeypatc
     monkeypatch.chdir(tmp_path)
     diff, _, _ = auto_diff(Path("specs/rl.md"))
     assert "x.py" in diff and "specs/rl.md" not in diff
+
+
+def test_same_identifier_in_same_file_merges_despite_different_wording():
+    from spec_council.check import _cluster_scope
+
+    answers = [
+        ("a", {"out_of_scope": [{"summary": "Chose time.monotonic() rather than wall-clock time. The spec does not say which clock to use.", "files": ["rate_limiter.py"]}]}),
+        ("b", {"out_of_scope": [{"summary": "Used time.monotonic() instead of wall-clock time. This is an unrequested design choice, although it is reasonable.", "files": ["rate_limiter.py"]}]}),
+        ("c", {"out_of_scope": [{"summary": "Added a threading.Lock for thread safety", "files": ["rate_limiter.py"]}]}),
+    ]
+    merged = _cluster_scope(answers)
+    assert len(merged) == 2
+    assert merged[0]["by"] == ["a", "b"]
+
+
+def test_arrows_stay_readable_but_tags_do_not():
+    from spec_council.check import safe_text
+
+    out = safe_text("allow(user_id: str) -> bool; if a > b <script>x</script>")
+    assert "-> bool" in out and "a > b" in out
+    assert "<script>" not in out
