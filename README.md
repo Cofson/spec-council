@@ -245,4 +245,4 @@ Inspired by [adversarial-spec](https://github.com/zscole/adversarial-spec) by zs
 
 ## License
 
-MIT
+Apache License 2.0, see [LICENSE](LICENSE). Earlier releases were published under the MIT License and remain available under those terms.
