@@ -108,6 +108,25 @@ The cases (`benchmarks/check/`) cover Python, JavaScript and Go, and include tra
 
 A reviewer that only greps for IDs (the offline mock) scores 23% accuracy.
 
+**First results** (13 Dec 2026; default config: three reviewers through Claude Code, Opus 5.5; two runs):
+
+| Metric | Run 1 | Run 2 |
+|---|---|---|
+| Accuracy | 100% (30/30) | 100% (30/30) |
+| Gap recall | 100% (10/10) | 100% (10/10) |
+| False alarms | 0% (0/18) | 0% (0/18) |
+| Scope recall | 100% (3/3) | 100% (3/3) |
+| Scope noise | 0 | 0 |
+| Time | 184 s | 175 s |
+
+Only one answer differed between the runs: case 02, REQ-001 came back covered in run 1 and partial in run 2. Both are accepted.
+
+Read these numbers with care:
+- **The set is too easy to separate good from great.** The cases are small (10–30 lines), the gaps are clear-cut, and the same author wrote the cases and their expected answers. A perfect score here means `check` handles the basics without false alarms. It does not mean `check` is always right.
+- 5 of the 30 requirements accept either of two statuses.
+
+A harder set, with larger multi-file diffs, subtle boundary bugs and partial implementations, is the next step.
+
 ```bash
 spec-council benchmark --out runs/benchmark.md --json runs/benchmark.json
 ```
