@@ -142,7 +142,7 @@ Read these numbers with care:
 | h09 | A refactor deletes email normalisation; only the removed lines show it |
 | h10 | Go flag store: map written from HTTP handlers without a mutex |
 
-Every planted problem is explained in the case's `expected.json` (`why`), so anyone can audit the expected answers, and the report repeats the explanation next to every miss. Results on this set are not recorded yet.
+Every planted problem is explained in the case's `expected.json` (`why`), so anyone can audit the expected answers, and the report repeats the explanation next to every miss. For every miss, false alarm and noisy item, the report also quotes the reviewers' votes, notes and evidence. A false alarm can then be judged on its merits: sometimes the reviewers found a real weakness and the expected answer was too strict. Results on this set are not recorded yet.
 
 ```bash
 spec-council benchmark --out runs/benchmark.md --json runs/benchmark.json

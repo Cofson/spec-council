@@ -108,6 +108,29 @@ def test_cli_sets(tmp_path, capsys):
     assert main(["benchmark", "--set", "hard", "--config", str(MOCK), "--json", str(tmp_path / "h.json")]) == 0
     assert json.loads((tmp_path / "h.json").read_text())["summary"]["cases"] == 10
     out = capsys.readouterr().out
-    assert "What the missed requirements were about" in out
+    assert "False alarms: working code that was flagged" in out  # the ID-grepping mock flags lots of working code
     assert main(["benchmark", "--set", "all", "--config", str(MOCK), "--json", str(tmp_path / "a.json")]) == 0
     assert json.loads((tmp_path / "a.json").read_text())["summary"]["cases"] == 20
+
+
+def test_report_explains_false_alarms_and_misses_with_reviewer_words(tmp_path):
+    case = tmp_path / "c1"
+    case.mkdir()
+    (case / "spec.md").write_text("# T\n\n## Non-goals\n- metrics\n\n## Requirements\n- REQ-001: A\n  - a\n- REQ-002: B\n  - b\n")
+    (case / "change.diff").write_text("diff --git a/x b/x\n+++ b/x\n+code\n")
+    (case / "expected.json").write_text(json.dumps({
+        "requirements": {"REQ-001": ["covered"], "REQ-002": ["missing"]},
+        "why": {"REQ-002": "the planted bug"},
+        "no_out_of_scope_keywords": ["metrics"]}))
+    answer = json.dumps({
+        "requirements": [{"id": "REQ-001", "status": "partial", "note": "a concurrent replay can double-charge"},
+                         {"id": "REQ-002", "status": "covered", "evidence": "x: handled"}],
+        "out_of_scope": [{"summary": "Adds metrics counters", "files": ["m.py"]}]})
+    results, summary = benchmark.run_benchmark(tmp_path, [Checker("p", "r", Canned(answer))], log=lambda *_: None)
+    md = benchmark.to_markdown(results, summary, ["p"])
+    assert "False alarms: working code that was flagged" in md and "double-charge" in md
+    assert "Missed gaps" in md and "the planted bug" in md and "x: handled" in md
+    assert "Scope noise: what was flagged" in md and "Adds metrics counters" in md
+    data = json.loads(benchmark.to_json(results, summary, ["p"]))
+    req1 = data["cases"][0]["requirements"][0]
+    assert req1["votes"] == {"partial": 1} and "double-charge" in req1["notes"][0]

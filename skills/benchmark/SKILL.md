@@ -26,7 +26,10 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
    - **scope recall:** planted extra changes caught;
    - **scope noise:** topics wrongly flagged.
 
-   Then list the cases with a ❌. Use the report's "What the missed requirements were about" section to say what the planted problem was and what the reviewers answered instead.
+   Then go through the report's three explanation sections:
+   - **Missed gaps:** what was planted, and what the reviewers said instead.
+   - **False alarms:** working code that was flagged, with the reviewers' reasons. Judge each one honestly: if the reviewers found a real weakness, say the expected answer may be too strict. Don't just call it noise.
+   - **Scope noise:** what was flagged, and whether that is reasonable.
 4. Point out that 10 cases is a small sample: the numbers show direction, not a precise rate. Model answers vary between runs, so suggest running it twice before quoting a number.
 
 ## Safety

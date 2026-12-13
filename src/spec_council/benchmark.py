@@ -41,6 +41,7 @@ class CaseResult:
     reqs: list[dict] = field(default_factory=list)  # id, expected, got, ok
     scope_found: list[tuple[str, bool]] = field(default_factory=list)
     scope_noise: list[str] = field(default_factory=list)
+    scope_items: list[dict] = field(default_factory=list)
     error: str = ""
 
 
@@ -70,11 +71,18 @@ def run_case(path: Path, checkers: list[Checker]) -> CaseResult:
         return result
     result.seconds = time.monotonic() - start
     got = {r.id: r.status for r in report.results}
+    detail = {r.id: r for r in report.results}
     why = expected.get("why", {})
     for req_id, accepted in expected.get("requirements", {}).items():
         status = got.get(req_id, "missing")
+        d = detail.get(req_id)
         result.reqs.append({"id": req_id, "expected": accepted, "got": status, "ok": status in accepted,
-                            "why": why.get(req_id, "")})
+                            "why": why.get(req_id, ""),
+                            # what the reviewers said, so every miss and false alarm can be audited
+                            "votes": dict(d.votes) if d else {},
+                            "evidence": list(d.evidence) if d else [],
+                            "notes": list(d.notes) if d else []})
+    result.scope_items = report.out_of_scope
     text = _scope_text(report.out_of_scope)
     for kw in expected.get("out_of_scope_keywords", []):
         result.scope_found.append((kw, any(alt.strip().lower() in text for alt in kw.split("|"))))
@@ -112,6 +120,11 @@ def run_benchmark(root: Path | list[Path], checkers: list[Checker], log=print) -
         log(f"  {path.name} ...")
         results.append(run_case(path, checkers))
     return results, summarize(results)
+
+
+def _cut(text: str, limit: int = 400) -> str:
+    text = " ".join(text.split()).replace("|", "/")
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _kw(keyword: str) -> str:
@@ -152,10 +165,28 @@ def to_markdown(results: list[CaseResult], summary: dict, reviewers: list[str]) 
         if c.scope_noise:
             scope += (", " if scope else "") + ", ".join(f"⚠️ {_kw(kw)}" for kw in c.scope_noise)
         lines.append(f"| {c.name} | {reqs} | {scope or '—'} | {c.seconds:.0f}s |")
-    misses = [(c.name, r) for c in results for r in c.reqs if not r["ok"] and r.get("why")]
-    if misses:
-        lines += ["", "### What the missed requirements were about", ""]
-        lines += [f"- **{name} {r['id']}** (got {r['got']}): {r['why']}" for name, r in misses]
+    def said(r: dict) -> str:
+        votes = ", ".join(f"{k} {v}" for k, v in sorted(r.get("votes", {}).items()))
+        words = "; ".join((r.get("notes") or []) + (r.get("evidence") or []))
+        return (f" Votes: {votes}." if votes else "") + (f" Reviewers said: {_cut(words)}" if words else "")
+
+    gaps = [(c.name, r) for c in results for r in c.reqs if not r["ok"] and "covered" not in r["expected"]]
+    alarms = [(c.name, r) for c in results for r in c.reqs if not r["ok"] and "covered" in r["expected"]]
+    if gaps:
+        lines += ["", "### Missed gaps: what was planted, what the reviewers said", ""]
+        lines += [f"- **{n} {r['id']}** (got {r['got']}): {r.get('why') or 'no explanation recorded'}.{said(r)}"
+                  for n, r in gaps]
+    if alarms:
+        lines += ["", "### False alarms: working code that was flagged", "",
+                  "Check each one: sometimes the reviewers are right and the expected answer is too strict.", ""]
+        lines += [f"- **{n} {r['id']}** (got {r['got']}, expected {'/'.join(r['expected'])}).{said(r)}" for n, r in alarms]
+    noisy = [(c.name, kw, c.scope_items) for c in results for kw in c.scope_noise]
+    if noisy:
+        lines += ["", "### Scope noise: what was flagged", ""]
+        for n, kw, items in noisy:
+            hits = [i["summary"] for i in items if any(a.strip().lower() in
+                    f"{i.get('summary', '')} {' '.join(i.get('files') or [])}".lower() for a in kw.split("|"))]
+            lines.append(f"- **{n}** ({_kw(kw)}): {_cut('; '.join(hits))}")
     return "\n".join(lines) + "\n"
 
 
@@ -168,7 +199,8 @@ def to_json(results: list[CaseResult], summary: dict, reviewers: list[str]) -> s
                 {"name": c.name, "about": c.about, "seconds": round(c.seconds, 1), "error": c.error,
                  "requirements": c.reqs,
                  "out_of_scope_found": [{"keyword": k, "found": ok} for k, ok in c.scope_found],
-                 "out_of_scope_noise": c.scope_noise}
+                 "out_of_scope_noise": c.scope_noise,
+                 "out_of_scope_items": c.scope_items}
                 for c in results
             ],
         },
