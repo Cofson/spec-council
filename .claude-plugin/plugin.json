@@ -7,7 +7,7 @@
     "url": "https://github.com/cofson"
   },
   "repository": "https://github.com/cofson/spec-council",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "keywords": [
     "specs",
     "spec-driven",
