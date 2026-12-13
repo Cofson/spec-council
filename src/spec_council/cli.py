@@ -23,6 +23,7 @@ from .providers import ProviderError
 
 CONFIG_HELP = ("Agents config (TOML). Default: .spec-council.toml in the current folder, "
                "else three reviewers through the local Claude Code CLI")
+BENCH_SETS = {"basic": ("check",), "hard": ("check-hard",), "all": ("check", "check-hard")}
 FAIL_LEVELS = {"none": None, "missing": {"missing"}, "partial": {"missing", "partial"}}
 
 
@@ -66,8 +67,9 @@ def main(argv: list[str] | None = None) -> int:
                        help="Exit 3 if any requirement is at this level or worse (default: never)")
 
     bench = sub.add_parser("benchmark", help="Measure check's accuracy on cases with known answers")
-    bench.add_argument("--cases", type=Path, default=Path("benchmarks/check"),
-                       help="Folder of cases (default: benchmarks/check)")
+    bench.add_argument("--set", dest="case_set", choices=sorted(BENCH_SETS), default="basic",
+                       help="Bundled cases: basic (clear-cut), hard (subtle, multi-file) or all (default: basic)")
+    bench.add_argument("--cases", type=Path, help="Your own folder of cases (overrides --set)")
     bench.add_argument("--config", type=Path, help=CONFIG_HELP)
     bench.add_argument("--mode", choices=["council", "single"], help="All agents vote, or one model")
     bench.add_argument("--out", type=Path, help="Write the Markdown results here")
@@ -165,15 +167,18 @@ def cmd_check(args) -> int:
 def cmd_benchmark(args) -> int:
     from . import benchmark
 
-    cases = args.cases
-    if not cases.is_dir():
-        bundled = Path(__file__).resolve().parents[2] / "benchmarks" / "check"
-        if args.cases == Path("benchmarks/check") and bundled.is_dir():
-            cases = bundled  # running from the plugin or a clone: use the bundled cases
-        else:
+    if args.cases is not None:
+        if not args.cases.is_dir():
             raise ValueError(f"Cases folder not found: {args.cases}")
+        cases = [args.cases]
+    else:
+        bundled = Path(__file__).resolve().parents[2] / "benchmarks"
+        cases = [bundled / name for name in BENCH_SETS[args.case_set]]
+        missing = [c for c in cases if not c.is_dir()]
+        if missing:
+            raise ValueError(f"Bundled cases not found: {', '.join(map(str, missing))}. Use --cases.")
     checkers = load_checkers(args.config, args.mode)
-    print(f"Running {len(benchmark.load_cases(cases))} cases from {cases}", file=sys.stderr)
+    print(f"Running {len(benchmark.load_cases(cases))} cases from {', '.join(map(str, cases))}", file=sys.stderr)
     results, summary = benchmark.run_benchmark(cases, checkers, log=lambda m: print(m, file=sys.stderr))
     names = [c.name for c in checkers]
     md = benchmark.to_markdown(results, summary, names)

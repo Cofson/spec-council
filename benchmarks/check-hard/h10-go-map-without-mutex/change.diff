@@ -1,0 +1,54 @@
+diff --git a/flags/store.go b/flags/store.go
+new file mode 100644
+--- /dev/null
++++ b/flags/store.go
+@@ -0,0 +1,17 @@
++package flags
++
++type Store struct {
++	values map[string]bool
++}
++
++func NewStore() *Store {
++	return &Store{values: make(map[string]bool)}
++}
++
++func (s *Store) Get(name string) bool {
++	return s.values[name]
++}
++
++func (s *Store) Set(name string, enabled bool) {
++	s.values[name] = enabled
++}
+diff --git a/flags/http.go b/flags/http.go
+new file mode 100644
+--- /dev/null
++++ b/flags/http.go
+@@ -0,0 +1,27 @@
++package flags
++
++import (
++	"encoding/json"
++	"net/http"
++)
++
++type body struct {
++	Enabled bool `json:"enabled"`
++}
++
++func Handler(s *Store) http.Handler {
++	mux := http.NewServeMux()
++	mux.HandleFunc("GET /flags/{name}", func(w http.ResponseWriter, r *http.Request) {
++		json.NewEncoder(w).Encode(body{Enabled: s.Get(r.PathValue("name"))})
++	})
++	mux.HandleFunc("PUT /flags/{name}", func(w http.ResponseWriter, r *http.Request) {
++		var b body
++		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
++			http.Error(w, "bad body", http.StatusBadRequest)
++			return
++		}
++		s.Set(r.PathValue("name"), b.Enabled)
++		w.WriteHeader(http.StatusNoContent)
++	})
++	return mux
++}

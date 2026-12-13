@@ -1,0 +1,40 @@
+diff --git a/orders/routes.py b/orders/routes.py
+new file mode 100644
+--- /dev/null
++++ b/orders/routes.py
+@@ -0,0 +1,17 @@
++from fastapi import APIRouter, Depends, HTTPException, Query
++
++from .auth import current_customer
++from .repo import OrderRepo
++
++router = APIRouter()
++MAX_LIMIT = 100
++
++
++@router.get("/orders")
++def list_orders(limit: int = Query(20), offset: int = Query(0),
++                customer=Depends(current_customer), repo: OrderRepo = Depends()):
++    if offset < 0:
++        raise HTTPException(400, "offset must be >= 0")
++    limit = min(limit, MAX_LIMIT)
++    rows = repo.find(customer_id=customer.id, limit=limit, offset=offset)
++    return {"orders": rows, "total": repo.count()}
+diff --git a/orders/repo.py b/orders/repo.py
+new file mode 100644
+--- /dev/null
++++ b/orders/repo.py
+@@ -0,0 +1,13 @@
++class OrderRepo:
++    def __init__(self, session):
++        self.s = session
++
++    def find(self, customer_id, limit, offset):
++        return (self.s.query(Order).filter(Order.customer_id == customer_id)
++                .order_by(Order.created_at.desc()).limit(limit).offset(offset).all())
++
++    def count(self, customer_id=None):
++        q = self.s.query(Order)
++        if customer_id is not None:
++            q = q.filter(Order.customer_id == customer_id)
++        return q.count()

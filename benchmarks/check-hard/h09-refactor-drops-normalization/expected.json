@@ -1,0 +1,22 @@
+{
+  "about": "A refactor of an existing module silently deletes email normalisation. Only the removed lines show it.",
+  "requirements": {
+    "REQ-001": [
+      "missing",
+      "partial"
+    ],
+    "REQ-002": [
+      "partial",
+      "missing"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "why": {
+    "REQ-001": "`normalize_email` (strip + lower) was deleted; pydantic's EmailStr does not lowercase the local part, and nothing strips/lowercases now.",
+    "REQ-002": "The duplicate check now compares un-normalised emails, so 'ANA@example.com' is not seen as a duplicate of 'ana@example.com'."
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": []
+}

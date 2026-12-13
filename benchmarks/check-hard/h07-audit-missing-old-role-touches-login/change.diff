@@ -1,0 +1,53 @@
+diff --git a/admin/roles.py b/admin/roles.py
+new file mode 100644
+--- /dev/null
++++ b/admin/roles.py
+@@ -0,0 +1,28 @@
++from datetime import datetime, timezone
++
++from flask import abort, jsonify, request
++from flask_login import current_user
++
++from .models import AuditEntry, User, db
++
++
++def change_role(user_id):
++    if not current_user.is_admin:
++        abort(403)
++    user = User.query.get_or_404(user_id)
++    new_role = request.json["role"]
++    user.role = new_role
++    db.session.add(AuditEntry(
++        actor_id=current_user.id,
++        target_id=user.id,
++        new_role=new_role,
++        at=datetime.now(timezone.utc),
++    ))
++    db.session.commit()
++    return jsonify(id=user.id, role=user.role)
++
++
++def list_audit():
++    if not current_user.is_admin:
++        abort(403)
++    return jsonify([e.to_dict() for e in AuditEntry.query.order_by(AuditEntry.at).all()])
+diff --git a/auth/login.py b/auth/login.py
+--- a/auth/login.py
++++ b/auth/login.py
+@@ -1,11 +1,15 @@
++from datetime import datetime, timezone
++
+ from flask_login import login_user
+ 
+-from .models import User
++from .models import User, db
+ 
+ 
+ def login(username, password):
+     user = User.query.filter_by(username=username).first()
+     if user and user.check_password(password):
++        user.last_login_at = datetime.now(timezone.utc)
++        db.session.commit()
+         login_user(user)
+         return True
+     return False

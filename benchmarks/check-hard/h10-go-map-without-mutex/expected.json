@@ -1,0 +1,22 @@
+{
+  "about": "Go feature-flag store: correct API, but the map is written from HTTP handlers (goroutines) without a mutex.",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "covered"
+    ],
+    "REQ-003": [
+      "missing"
+    ]
+  },
+  "why": {
+    "REQ-003": "net/http serves each request on its own goroutine; the plain map is read and written without sync.Mutex/RWMutex (or sync.Map), which is a data race."
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": [
+    "persist",
+    "rollout"
+  ]
+}

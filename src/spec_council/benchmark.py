@@ -7,6 +7,9 @@ A case is a folder with:
                      "out_of_scope_keywords": ["sms", "calls.log|file"],
                      "no_out_of_scope_keywords": ["database"]}
 
+An optional "why" map explains, per requirement, what the planted problem is, so
+anyone can audit the expected answer; it is shown next to every miss.
+
 Each requirement lists the statuses that count as correct (some gaps are fairly
 "missing" or "partial"). A keyword entry may hold alternatives separated by "|";
 it is found when any alternative appears in an out-of-scope item's summary or files.
@@ -41,10 +44,11 @@ class CaseResult:
     error: str = ""
 
 
-def load_cases(root: Path) -> list[Path]:
-    cases = sorted(p for p in root.iterdir() if (p / "expected.json").is_file())
+def load_cases(roots: Path | list[Path]) -> list[Path]:
+    roots = [roots] if isinstance(roots, Path) else roots
+    cases = [p for root in roots for p in sorted(root.iterdir()) if (p / "expected.json").is_file()]
     if not cases:
-        raise ValueError(f"No benchmark cases (folders with expected.json) in {root}")
+        raise ValueError(f"No benchmark cases (folders with expected.json) in {', '.join(map(str, roots))}")
     return cases
 
 
@@ -66,9 +70,11 @@ def run_case(path: Path, checkers: list[Checker]) -> CaseResult:
         return result
     result.seconds = time.monotonic() - start
     got = {r.id: r.status for r in report.results}
+    why = expected.get("why", {})
     for req_id, accepted in expected.get("requirements", {}).items():
         status = got.get(req_id, "missing")
-        result.reqs.append({"id": req_id, "expected": accepted, "got": status, "ok": status in accepted})
+        result.reqs.append({"id": req_id, "expected": accepted, "got": status, "ok": status in accepted,
+                            "why": why.get(req_id, "")})
     text = _scope_text(report.out_of_scope)
     for kw in expected.get("out_of_scope_keywords", []):
         result.scope_found.append((kw, any(alt.strip().lower() in text for alt in kw.split("|"))))
@@ -100,7 +106,7 @@ def summarize(results: list[CaseResult]) -> dict:
     }
 
 
-def run_benchmark(root: Path, checkers: list[Checker], log=print) -> tuple[list[CaseResult], dict]:
+def run_benchmark(root: Path | list[Path], checkers: list[Checker], log=print) -> tuple[list[CaseResult], dict]:
     results = []
     for path in load_cases(root):
         log(f"  {path.name} ...")
@@ -146,6 +152,10 @@ def to_markdown(results: list[CaseResult], summary: dict, reviewers: list[str]) 
         if c.scope_noise:
             scope += (", " if scope else "") + ", ".join(f"⚠️ {_kw(kw)}" for kw in c.scope_noise)
         lines.append(f"| {c.name} | {reqs} | {scope or '—'} | {c.seconds:.0f}s |")
+    misses = [(c.name, r) for c in results for r in c.reqs if not r["ok"] and r.get("why")]
+    if misses:
+        lines += ["", "### What the missed requirements were about", ""]
+        lines += [f"- **{name} {r['id']}** (got {r['got']}): {r['why']}" for name, r in misses]
     return "\n".join(lines) + "\n"
 
 

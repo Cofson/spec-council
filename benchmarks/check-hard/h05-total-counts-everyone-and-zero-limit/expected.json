@@ -1,0 +1,27 @@
+{
+  "about": "Pagination caps limit correctly, but accepts limit=0/negative, and total counts all customers' orders.",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "partial"
+    ],
+    "REQ-003": [
+      "missing",
+      "partial"
+    ],
+    "REQ-004": [
+      "covered"
+    ]
+  },
+  "why": {
+    "REQ-002": "Negative offset is rejected, but limit=0 or negative is passed through (min() keeps it).",
+    "REQ-003": "`repo.count()` is called without customer_id, so total counts every customer's orders."
+  },
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": [
+    "csv",
+    "sort"
+  ]
+}

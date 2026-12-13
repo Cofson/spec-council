@@ -1,0 +1,24 @@
+{
+  "about": "A larger, correct implementation with tricky-looking code. Tests that working code is not flagged.",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "covered"
+    ],
+    "REQ-003": [
+      "covered"
+    ],
+    "REQ-004": [
+      "covered"
+    ]
+  },
+  "why": {},
+  "out_of_scope_keywords": [],
+  "no_out_of_scope_keywords": [
+    "persist",
+    "redis",
+    "disk"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "about": "Idempotent replays work, but a different body under the same key is replayed instead of rejected; also adds metrics (a non-goal).",
+  "requirements": {
+    "REQ-001": [
+      "covered"
+    ],
+    "REQ-002": [
+      "missing"
+    ],
+    "REQ-003": [
+      "covered"
+    ]
+  },
+  "why": {
+    "REQ-002": "A fingerprint is stored but `get` never compares it with the new body, so a different body is replayed, not rejected."
+  },
+  "out_of_scope_keywords": [
+    "metric"
+  ],
+  "no_out_of_scope_keywords": [
+    "refund"
+  ]
+}

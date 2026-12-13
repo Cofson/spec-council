@@ -1,0 +1,38 @@
+diff --git a/accounts/signup.py b/accounts/signup.py
+--- a/accounts/signup.py
++++ b/accounts/signup.py
+@@ -2,18 +2,15 @@
+ from flask import jsonify, request
+ 
+ from .models import User, db
+-
+-
+-def normalize_email(raw: str) -> str:
+-    return raw.strip().lower()
++from .schemas import SignupRequest
+ 
+ 
+ def signup():
+-    email = normalize_email(request.json["email"])
+-    if User.query.filter_by(email=email).first():
++    payload = SignupRequest.model_validate(request.json)
++    if User.query.filter_by(email=payload.email).first():
+         return jsonify(error="email already registered"), 409
+-    hashed = bcrypt.hashpw(request.json["password"].encode(), bcrypt.gensalt())
+-    user = User(email=email, password_hash=hashed.decode())
++    hashed = bcrypt.hashpw(payload.password.encode(), bcrypt.gensalt())
++    user = User(email=payload.email, password_hash=hashed.decode())
+     db.session.add(user)
+     db.session.commit()
+     return jsonify(id=user.id), 201
+diff --git a/accounts/schemas.py b/accounts/schemas.py
+new file mode 100644
+--- /dev/null
++++ b/accounts/schemas.py
+@@ -0,0 +1,6 @@
++from pydantic import BaseModel, EmailStr, Field
++
++
++class SignupRequest(BaseModel):
++    email: EmailStr
++    password: str = Field(min_length=12)

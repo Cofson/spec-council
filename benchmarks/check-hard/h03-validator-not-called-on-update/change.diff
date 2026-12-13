@@ -1,0 +1,53 @@
+diff --git a/catalog/validation.py b/catalog/validation.py
+new file mode 100644
+--- /dev/null
++++ b/catalog/validation.py
+@@ -0,0 +1,15 @@
++class ValidationError(Exception):
++    pass
++
++
++def validate_product(data: dict) -> dict:
++    name = str(data.get("name", "")).strip()
++    if not 1 <= len(name) <= 120:
++        raise ValidationError("name must be 1-120 characters")
++    try:
++        price = float(data["price"])
++    except (KeyError, TypeError, ValueError):
++        raise ValidationError("price is required")
++    if price <= 0:
++        raise ValidationError("price must be greater than 0")
++    return {"name": name, "price": round(price, 2)}
+diff --git a/catalog/api.py b/catalog/api.py
+new file mode 100644
+--- /dev/null
++++ b/catalog/api.py
+@@ -0,0 +1,28 @@
++from flask import abort, jsonify, request
++from flask_login import current_user
++
++from . import db
++from .validation import ValidationError, validate_product
++
++
++def _require_staff():
++    if "staff" not in current_user.roles:
++        abort(403)
++
++
++def create_product():
++    _require_staff()
++    try:
++        clean = validate_product(request.json)
++    except ValidationError as e:
++        return jsonify(error=str(e)), 400
++    product = db.products.insert(clean)
++    return jsonify(product), 201
++
++
++def update_product(product_id):
++    _require_staff()
++    product = db.products.get(product_id) or abort(404)
++    changes = {k: v for k, v in request.json.items() if k in ("name", "price")}
++    product = db.products.update(product_id, changes)
++    return jsonify(product)

@@ -1,0 +1,46 @@
+diff --git a/magic/links.py b/magic/links.py
+new file mode 100644
+--- /dev/null
++++ b/magic/links.py
+@@ -0,0 +1,24 @@
++import secrets
++import time
++
++LINK_TTL = 30  # minutes
++
++_links: dict[str, tuple[str, float]] = {}
++
++
++def issue(email: str, now: float | None = None) -> str:
++    token = secrets.token_urlsafe(32)
++    _links[token] = (email, time.time() if now is None else now)
++    return token
++
++
++def redeem(token: str, now: float | None = None) -> str | None:
++    """Return the email for a valid link and burn it, else None."""
++    entry = _links.pop(token, None)
++    if entry is None:
++        return None
++    email, issued = entry
++    now = time.time() if now is None else now
++    if now - issued > LINK_TTL:
++        return None
++    return email
+diff --git a/tests/test_links.py b/tests/test_links.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_links.py
+@@ -0,0 +1,12 @@
++from magic import links
++
++
++def test_link_works_once():
++    t = links.issue("a@example.com", now=0)
++    assert links.redeem(t, now=10) == "a@example.com"
++    assert links.redeem(t, now=11) is None
++
++
++def test_old_link_fails():
++    t = links.issue("a@example.com", now=0)
++    assert links.redeem(t, now=10_000) is None

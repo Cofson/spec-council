@@ -1,0 +1,59 @@
+diff --git a/payments/idempotency.py b/payments/idempotency.py
+new file mode 100644
+--- /dev/null
++++ b/payments/idempotency.py
+@@ -0,0 +1,28 @@
++import hashlib
++import json
++import time
++
++TTL = 24 * 3600
++
++
++class IdempotencyStore:
++    def __init__(self, clock=time.time):
++        self._clock = clock
++        self._entries: dict[str, tuple[float, str, dict]] = {}
++
++    @staticmethod
++    def fingerprint(body: dict) -> str:
++        return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
++
++    def get(self, key: str):
++        entry = self._entries.get(key)
++        if entry is None:
++            return None
++        saved_at, _fp, response = entry
++        if self._clock() - saved_at > TTL:
++            del self._entries[key]
++            return None
++        return response
++
++    def save(self, key: str, body: dict, response: dict) -> None:
++        self._entries[key] = (self._clock(), self.fingerprint(body), response)
+diff --git a/payments/views.py b/payments/views.py
+new file mode 100644
+--- /dev/null
++++ b/payments/views.py
+@@ -0,0 +1,21 @@
++from flask import jsonify, request
++
++from . import gateway, metrics
++from .idempotency import IdempotencyStore
++
++store = IdempotencyStore()
++
++
++def create_payment():
++    key = request.headers.get("Idempotency-Key")
++    if key:
++        cached = store.get(key)
++        if cached is not None:
++            metrics.increment("payments.idempotent_replay")
++            return jsonify(cached), 200
++    charge = gateway.charge(request.json["amount"], request.json["source"])
++    response = {"id": charge.id, "status": charge.status}
++    if key:
++        store.save(key, request.json, response)
++    metrics.increment("payments.created")
++    return jsonify(response), 201
