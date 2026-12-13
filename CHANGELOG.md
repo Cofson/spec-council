@@ -1,0 +1,127 @@
+# Changelog
+
+All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
+
+## [0.5.0] - 2026-12-13
+
+### Added
+- **Cost reporting.** Every `check`, `review` and `benchmark` reports what it used: model calls, input and output tokens, and the dollar cost when the provider reports it.
+  - The `claude-cli` provider now asks Claude Code for JSON output, which includes the cost Claude Code computes. On a subscription that figure is the equivalent API cost, not a charge.
+  - The Anthropic, OpenAI and Gemini providers report tokens only.
+  - Where it shows up: `check` reports end with "Cost of this check", and the JSON has a `usage` object; `review` prints the cost and writes `usage.json` next to the proposed spec; the benchmark header shows the total.
+- **MCP server** (`spec-council mcp`). It exposes `spec_new`, `spec_lint`, `spec_lock`, `spec_check` and `spec_review` to any MCP client, such as Cursor, Codex or Claude Desktop.
+  - Standard library only, over stdio.
+  - Every path must stay inside the project folder.
+  - Unknown arguments are refused.
+  - Nothing but protocol messages goes to stdout.
+- This changelog.
+
+### Changed
+- The `claude-cli` provider raises a clear error when Claude Code returns an error result, such as a rate limit, instead of passing the error text on as a review.
+
+## [0.4.2] - 2026-12-13
+
+### Changed
+- **Hard-set answer key corrected after review.** h02 and h06 REQ-001 now accept "partial".
+  - In both cases the reviewers' stated reasons showed real defects the key had missed: per-IP keying lets one user exceed their quota, and two concurrent payments with the same idempotency key charge twice.
+  - The reasons are recorded in `review_notes` in each case's `expected.json`.
+  - The h05 "sort" item stays counted as scope noise.
+- The benchmark report shows every reviewer's note, each shortened on its own. Before, only the first reviewer's reasoning was visible.
+
+### Documentation
+- README: hard-set results from three identical runs. 94% accuracy against the original key, 100% after review; all 11 planted bugs caught every time.
+
+## [0.4.1] - 2026-12-13
+
+### Added
+- The benchmark report quotes the reviewers' votes, notes and evidence for every missed gap, false alarm and noisy out-of-scope item. The JSON results carry them too.
+
+## [0.4.0] - 2026-12-13
+
+### Added
+- **Hard benchmark set** (`benchmark --set hard`): 10 cases with subtle, mostly multi-file bugs, and tests that pass despite the bug. Every planted gap is explained in `expected.json` (`why`).
+- `benchmark --set basic|hard|all`.
+
+## [0.3.0] - 2026-12-13
+
+### Added
+- `spec-council benchmark` and `/spec-council:benchmark`: accuracy of `check` on 10 bundled cases with known answers. It reports accuracy, gap recall, false alarms, scope recall and scope noise.
+- `docs/real-run.md`: the first end-to-end run with real models.
+
+### Documentation
+- README: first benchmark results (100% on the basic set, twice), and why that set is too easy to be the last word.
+
+## [0.2.6] - 2026-12-13
+
+### Fixed
+- Out-of-scope items in the same file that name the same identifier (e.g. `time.monotonic`) are merged, even when worded differently.
+- Reports no longer escape `>`, so `->` and `a > b` stay readable. HTML is still blocked.
+
+## [0.2.5] - 2026-12-13
+
+### Fixed
+- `check` ignored code committed on the branch whenever any untracked file existed. On a branch it now checks everything since `main`/`master`, committed or not. Repos whose default branch is `master` are supported.
+
+## [0.2.4] - 2026-12-13
+
+### Fixed
+- Far fewer duplicate "changes the spec did not ask for": items are merged across reviewers and ranked, and the report shows the top 8 with "N of M reviewers".
+- `check` no longer counts its own `runs/` reports as part of the change.
+- Reviewers are told where the diff comes from, so they no longer call uncommitted files "committed".
+
+## [0.2.3] - 2026-12-13
+
+### Fixed
+- Plugin skills pre-approve the commands they need (`allowed-tools`), so Claude Code no longer asks before every step.
+- `/spec-council:implement` does one fix round after the check, then reports, instead of looping.
+
+### Added
+- `scripts/spec-council` launcher. It gives a clear message on Python older than 3.11.
+
+## [0.2.2] - 2026-12-13
+
+### Fixed
+- `check` picks the change itself when no `--base`/`--diff` is given.
+- New files that were never `git add`-ed are included in the check.
+
+### Added
+- `check --worktree`.
+
+## [0.2.1] - 2026-12-13
+
+### Fixed
+- Plugin install failed on older Claude Code versions (`Unrecognized key: "displayName"`).
+
+## [0.2.0] - 2026-12-12
+
+### Added
+- **Spec-first workflow:** `new`, `lint`, `lock`, `check`, plus the ID-aware `review`.
+- Spec format with stable requirement IDs (`REQ-001`) and acceptance criteria.
+- `check`: per-requirement covered / partial / missing by majority vote, scope-creep detection, Markdown and JSON reports, `--fail-on` for CI.
+- `claude-cli` provider and a built-in default config, so no API keys are needed inside Claude Code.
+- Claude Code plugin and marketplace, with `new`, `review`, `lock`, `implement` and `check` skills.
+- Example GitHub workflow that posts the check as a PR comment.
+
+### Security
+- Gemini key moved to a header; provider errors redact keys.
+- Report text neutralised (HTML, links, images, @-mentions).
+- Option-like git refs refused.
+- CI spec path restricted to the repo.
+
+## 0.1.0 - 2026-11-26
+
+### Added
+- Multi-agent spec review: configurable reviewer roles, an editor that revises after each round, a proposed spec for human review, Anthropic/OpenAI/Gemini providers and an offline mock.
+
+[0.5.0]: https://github.com/cofson/spec-council/releases/tag/v0.5.0
+[0.4.2]: https://github.com/cofson/spec-council/releases/tag/v0.4.2
+[0.4.1]: https://github.com/cofson/spec-council/releases/tag/v0.4.1
+[0.4.0]: https://github.com/cofson/spec-council/releases/tag/v0.4.0
+[0.3.0]: https://github.com/cofson/spec-council/releases/tag/v0.3.0
+[0.2.6]: https://github.com/cofson/spec-council/releases/tag/v0.2.6
+[0.2.5]: https://github.com/cofson/spec-council/releases/tag/v0.2.5
+[0.2.4]: https://github.com/cofson/spec-council/releases/tag/v0.2.4
+[0.2.3]: https://github.com/cofson/spec-council/releases/tag/v0.2.3
+[0.2.2]: https://github.com/cofson/spec-council/releases/tag/v0.2.2
+[0.2.1]: https://github.com/cofson/spec-council/releases/tag/v0.2.1
+[0.2.0]: https://github.com/cofson/spec-council/releases/tag/v0.2.0

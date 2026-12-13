@@ -5,6 +5,7 @@
     spec-council review specs/x.md --config ...   multi-agent review, proposed spec
     spec-council lock specs/x.md                  mark an approved spec as locked
     spec-council benchmark                        how accurate is check? (cases with known answers)
+    spec-council mcp                              MCP server over stdio, for Cursor, Codex and other clients
     spec-council check specs/x.md                 does the code change match the spec?
                                                   (uncommitted work, else the branch vs main)
 """
@@ -74,6 +75,10 @@ def main(argv: list[str] | None = None) -> int:
     bench.add_argument("--mode", choices=["council", "single"], help="All agents vote, or one model")
     bench.add_argument("--out", type=Path, help="Write the Markdown results here")
     bench.add_argument("--json", type=Path, help="Write the JSON results here")
+
+    mcp = sub.add_parser("mcp", help="Run an MCP server over stdio (for Cursor, Codex, Claude Desktop, ...)")
+    mcp.add_argument("--config", type=Path, help=CONFIG_HELP)
+    mcp.add_argument("--root", type=Path, help="Project folder the tools may use (default: current folder)")
 
     args = parser.parse_args(argv)
     try:
@@ -190,7 +195,13 @@ def cmd_benchmark(args) -> int:
     return 0
 
 
-COMMANDS = {"benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check}
+def cmd_mcp(args) -> int:
+    from .mcp_server import serve
+
+    return serve(args.root, args.config)
+
+
+COMMANDS = {"mcp": cmd_mcp, "benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check}
 
 
 if __name__ == "__main__":
