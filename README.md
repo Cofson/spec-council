@@ -31,6 +31,7 @@ spec-council makes the spec the contract:
 | Lock | `spec-council lock specs/x.md` | Marks the spec locked, bumps the version, records a hash of the requirements |
 | Check | `spec-council check specs/x.md` | Per-requirement status for the change, plus scope creep |
 | Benchmark | `spec-council benchmark` | Accuracy of `check` on cases with known answers |
+| MCP | `spec-council mcp` | The same tools for Cursor, Codex and other MCP clients |
 
 ## Spec format
 
@@ -195,6 +196,39 @@ spec-council review examples/rate-limiter-spec.md --config examples/agents.mock.
 spec-council check examples/rate-limiter-spec.md --diff examples/rate-limiter.diff --config examples/agents.mock.toml
 ```
 
+## Cost
+
+Every `check`, `review` and `benchmark` says what it used, e.g. `Cost of this check: 3 model calls · 18,240 input / 1,105 output tokens · $0.21`.
+
+- With the default `claude-cli` reviewers, the dollar figure is the cost Claude Code reports for those calls. On a Pro or Max subscription that is the equivalent API cost, not a charge.
+- API providers (Anthropic, OpenAI, Gemini) report tokens only. Prices change too often to hard-code.
+- Where it is recorded: `check --json` and the benchmark JSON have a `usage` object, and `review` writes `usage.json` next to the proposed spec.
+
+## Use from Cursor, Codex and other MCP clients
+
+`spec-council mcp` runs an MCP server over stdio, with the tools `spec_new`, `spec_lint`, `spec_lock`, `spec_check` and `spec_review`.
+
+**Install it once:** `pip install git+https://github.com/cofson/spec-council`, Python 3.11+.
+
+**Cursor** (`.cursor/mcp.json` in the project):
+
+```json
+{ "mcpServers": { "spec-council": { "command": "spec-council", "args": ["mcp"] } } }
+```
+
+**Codex** (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.spec-council]
+command = "spec-council"
+args = ["mcp"]
+```
+
+**How the server behaves:**
+- The tools only touch files inside the folder the server runs in. If your client doesn't start it in the project folder, add `"--root", "/path/to/project"` to `args`.
+- With no `.spec-council.toml`, the reviewers go through the `claude` CLI. In other editors, configure an API provider in `.spec-council.toml` instead.
+- In Claude Code, use the plugin skills rather than the MCP server.
+
 ## Config
 
 `review` and `check` look for `--config`, then `.spec-council.toml` in the current folder, then fall back to a built-in default: three reviewers through the local `claude` CLI (`provider = "claude-cli"`, tools turned off).
@@ -231,6 +265,10 @@ Each round writes its reviews and revised spec to `runs/<timestamp>/round_XX/`, 
 ## CI
 
 `examples/github/spec-check.yml` posts a check as a PR comment when the PR description contains a line like `Spec: specs/rate-limiter.md`. It needs an API-key provider in `.spec-council.toml`; the diff is untrusted input to the models, so use the comment as advice rather than a merge gate.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## Tests
 

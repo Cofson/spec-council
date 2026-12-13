@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .providers import Provider, make_provider
+from .providers import Provider, Usage, make_provider, total_usage, usage_since
 
 CRITIC_SYSTEM = """You are {name}, a reviewer on a spec review council.
 Your role: {role}
@@ -70,8 +71,11 @@ class Council:
     rounds: int = 7
     stop_on_consensus: bool = True
     history: list[RoundResult] = field(default_factory=list)
+    usage: Usage = field(default_factory=Usage)
 
     def run(self, spec: str, out_dir: Path | None = None, log=print) -> str:
+        providers = [c.provider for c in self.critics] + [self.editor]
+        before = total_usage(providers)
         current = spec
         if out_dir:
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -98,8 +102,11 @@ class Council:
             self._write_round(out_dir, result)
 
         proposed = proposal_header(self.history) + current
+        self.usage = usage_since(before, total_usage(providers))
+        log(f"Cost of this review: {self.usage.summary()}")
         if out_dir:
             (out_dir / "proposed_spec.md").write_text(proposed, encoding="utf-8")
+            (out_dir / "usage.json").write_text(json.dumps(self.usage.as_dict(), indent=2) + "\n", encoding="utf-8")
         return proposed
 
     def _revise(self, spec: str, reviews: list[Review], n: int) -> str:

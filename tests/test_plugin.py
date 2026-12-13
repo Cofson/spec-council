@@ -61,3 +61,8 @@ def test_launcher_runs_without_install(tmp_path):
     out = subprocess.run([sys.executable, str(launcher), "--help"], cwd=tmp_path, env=env,
                          capture_output=True, text=True)
     assert out.returncode == 0 and "check" in out.stdout
+
+
+def test_changelog_has_current_version():
+    text = (ROOT / "CHANGELOG.md").read_text()
+    assert f"## [{spec_council.__version__}]" in text

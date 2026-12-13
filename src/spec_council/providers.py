@@ -9,7 +9,7 @@ import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class ProviderError(RuntimeError):
@@ -17,9 +17,61 @@ class ProviderError(RuntimeError):
 
 
 @dataclass
+class Usage:
+    """What a provider has used so far. Token counts come from the API responses;
+    cost_usd only when the provider reports it (the claude CLI does)."""
+
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    cost_known: bool = True  # False once any call came back without a cost
+
+    def add(self, input_tokens: int = 0, output_tokens: int = 0, cost_usd: float | None = None) -> None:
+        self.calls += 1
+        self.input_tokens += int(input_tokens or 0)
+        self.output_tokens += int(output_tokens or 0)
+        if cost_usd is None:
+            self.cost_known = False
+        else:
+            self.cost_usd += float(cost_usd)
+
+    def __add__(self, other: "Usage") -> "Usage":
+        return Usage(self.calls + other.calls, self.input_tokens + other.input_tokens,
+                     self.output_tokens + other.output_tokens, self.cost_usd + other.cost_usd,
+                     self.cost_known and other.cost_known)
+
+    def as_dict(self) -> dict:
+        return {"calls": self.calls, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
+                "cost_usd": round(self.cost_usd, 4) if self.cost_known and self.calls else None}
+
+    def summary(self) -> str:
+        if not self.calls:
+            return "no model calls"
+        cost = f" · ${self.cost_usd:.2f}" if self.cost_known else ""
+        return f"{self.calls} model calls · {self.input_tokens:,} input / {self.output_tokens:,} output tokens{cost}"
+
+
+def usage_since(before: Usage, after: Usage) -> Usage:
+    return Usage(after.calls - before.calls, after.input_tokens - before.input_tokens,
+                 after.output_tokens - before.output_tokens, after.cost_usd - before.cost_usd, after.cost_known)
+
+
+def total_usage(providers) -> Usage:
+    """Sum usage over providers, counting a provider shared by several roles once."""
+    seen, total = set(), Usage()
+    for p in providers:
+        if id(p) not in seen:
+            seen.add(id(p))
+            total = total + p.usage
+    return total
+
+
+@dataclass
 class Provider:
     name: str
     model: str
+    usage: Usage = field(default_factory=Usage, compare=False, repr=False)
 
     def complete(self, system: str, prompt: str) -> str:  # pragma: no cover - interface
         raise NotImplementedError
@@ -75,6 +127,9 @@ class AnthropicProvider(Provider):
             },
             {"x-api-key": _key("ANTHROPIC_API_KEY"), "anthropic-version": "2023-06-01"},
         )
+        u = data.get("usage") or {}
+        self.usage.add(u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+                       + u.get("cache_creation_input_tokens", 0), u.get("output_tokens", 0))
         return "".join(b.get("text", "") for b in data.get("content", []))
 
 
@@ -91,6 +146,8 @@ class OpenAIProvider(Provider):
             },
             {"Authorization": f"Bearer {_key('OPENAI_API_KEY')}"},
         )
+        u = data.get("usage") or {}
+        self.usage.add(u.get("prompt_tokens", 0), u.get("completion_tokens", 0))
         return data["choices"][0]["message"]["content"]
 
 
@@ -109,6 +166,8 @@ class GeminiProvider(Provider):
             },
             {"x-goog-api-key": _key("GEMINI_API_KEY")},
         )
+        u = data.get("usageMetadata") or {}
+        self.usage.add(u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0))
         parts = data["candidates"][0]["content"]["parts"]
         return "".join(p.get("text", "") for p in parts)
 
@@ -126,7 +185,8 @@ class ClaudeCLIProvider(Provider):
         exe = os.environ.get("SPEC_COUNCIL_CLAUDE_BIN") or shutil.which("claude")
         if not exe:
             raise ProviderError("The 'claude' CLI was not found on PATH. Install Claude Code or use another provider.")
-        cmd = [exe, "-p", "--output-format", "text", "--system-prompt", system, "--tools", ""]
+        # JSON output carries the answer plus token usage and the cost Claude Code computed
+        cmd = [exe, "-p", "--output-format", "json", "--system-prompt", system, "--tools", ""]
         if self.model:
             cmd += ["--model", self.model]
         try:
@@ -136,7 +196,21 @@ class ClaudeCLIProvider(Provider):
         if proc.returncode != 0:
             detail = (proc.stderr.strip() or proc.stdout.strip())[:500]
             raise ProviderError(f"claude CLI failed ({proc.returncode}): {_redact(detail)}")
-        return proc.stdout
+        try:
+            data = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            self.usage.add()  # an older CLI that ignored --output-format: keep the text, cost unknown
+            return proc.stdout
+        if not isinstance(data, dict) or "result" not in data:
+            self.usage.add()
+            return proc.stdout
+        if data.get("is_error"):
+            raise ProviderError(f"claude CLI reported an error: {_redact(str(data.get('result', ''))[:500])}")
+        u = data.get("usage") or {}
+        self.usage.add(u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+                       + u.get("cache_creation_input_tokens", 0), u.get("output_tokens", 0),
+                       data.get("total_cost_usd"))
+        return str(data["result"])
 
 
 class MockProvider(Provider):
@@ -147,6 +221,7 @@ class MockProvider(Provider):
     """
 
     def complete(self, system: str, prompt: str) -> str:
+        self.usage.add(len(system + prompt) // 4, 50, 0.0)  # rough, so reports have something to show offline
         if "checking whether a code change implements" in system:
             return _mock_check(prompt)
         round_no = _extract_round(prompt)

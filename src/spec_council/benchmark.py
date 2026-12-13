@@ -31,6 +31,7 @@ from pathlib import Path
 
 from . import spec as specfmt
 from .check import Checker, run_check
+from .providers import total_usage, usage_since
 
 
 @dataclass
@@ -115,11 +116,16 @@ def summarize(results: list[CaseResult]) -> dict:
 
 
 def run_benchmark(root: Path | list[Path], checkers: list[Checker], log=print) -> tuple[list[CaseResult], dict]:
+    before = total_usage([c.provider for c in checkers])
     results = []
     for path in load_cases(root):
         log(f"  {path.name} ...")
         results.append(run_case(path, checkers))
-    return results, summarize(results)
+    summary = summarize(results)
+    used = usage_since(before, total_usage([c.provider for c in checkers]))
+    summary["usage"] = used.as_dict()
+    summary["usage_text"] = used.summary()
+    return results, summary
 
 
 def _cut(text: str, limit: int = 400) -> str:
@@ -140,7 +146,8 @@ def to_markdown(results: list[CaseResult], summary: dict, reviewers: list[str]) 
         "# spec-council check benchmark",
         "",
         f"Reviewers: {', '.join(reviewers)} · {summary['cases']} cases · {summary['seconds_total']}s total"
-        + (f" · {summary['errors']} case(s) errored" if summary["errors"] else ""),
+        + (f" · {summary['errors']} case(s) errored" if summary["errors"] else "")
+        + (f" · {summary['usage_text']}" if summary.get("usage_text") else ""),
         "",
         "| Metric | Result | Meaning |",
         "|---|---|---|",

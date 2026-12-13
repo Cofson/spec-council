@@ -18,7 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .providers import Provider
+from .providers import Provider, Usage, total_usage, usage_since
 from .spec import Spec, requirements_hash
 
 STATUSES = ("missing", "partial", "covered", "not_applicable")  # weakest first
@@ -69,6 +69,7 @@ class CheckReport:
     reviewers: list[str]
     diff_truncated: bool = False
     raw: dict[str, str] = field(default_factory=dict)
+    usage: Usage = field(default_factory=Usage)
 
     def counts(self) -> Counter:
         return Counter(r.status for r in self.results)
@@ -244,13 +245,15 @@ def run_check(spec: Spec, diff: str, checkers: list[Checker], messages: str = ""
     if not diff.strip():
         raise ValueError("The diff is empty: nothing to check.")
     prompt, truncated = build_prompt(spec, diff, source)
+    before = total_usage([c.provider for c in checkers])
     answers, raw = [], {}
     for c in checkers:
         data, text = c.assess(prompt)
         answers.append((c.name, data))
         raw[c.name] = text
     results, scope = combine(spec, answers, referenced_ids(diff, messages))
-    return CheckReport(spec, results, scope, [c.name for c in checkers], truncated, raw)
+    used = usage_since(before, total_usage([c.provider for c in checkers]))
+    return CheckReport(spec, results, scope, [c.name for c in checkers], truncated, raw, used)
 
 
 SAFE_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@{}^~-]*$")
@@ -428,6 +431,8 @@ def to_markdown(report: CheckReport) -> str:
     if spec.status != "locked":
         lines.append("> The spec is not locked. Lock it (`spec-council lock`) once it is approved, so checks run against a fixed version.")
         lines.append("")
+    lines.append(f"_Cost of this check: {report.usage.summary()}._")
+    lines.append("")
     lines.append("_Proposed assessment by spec-council, not a verdict. A person decides whether the change matches the spec._")
     return "\n".join(lines) + "\n"
 
@@ -457,6 +462,7 @@ def to_json(report: CheckReport) -> str:
             ],
             "out_of_scope": report.out_of_scope,
             "diff_truncated": report.diff_truncated,
+            "usage": report.usage.as_dict(),
         },
         indent=2,
         ensure_ascii=False,
