@@ -29,7 +29,7 @@ def test_initialize_and_list_tools(tmp_path):
     assert init["protocolVersion"] == "2025-03-26" and init["serverInfo"]["name"] == "spec-council"
     assert rpc(srv, "initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"] == "2025-06-18"
     names = {t["name"] for t in rpc(srv, "tools/list")["result"]["tools"]}
-    assert names == {"spec_new", "spec_lint", "spec_lock", "spec_check", "spec_review"}
+    assert names == {"spec_new", "spec_draft", "spec_lint", "spec_lock", "spec_check", "spec_review"}
     assert srv.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     assert rpc(srv, "nope")["error"]["code"] == -32601
 

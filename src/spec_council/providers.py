@@ -224,6 +224,10 @@ class MockProvider(Provider):
         self.usage.add(len(system + prompt) // 4, 50, 0.0)  # rough, so reports have something to show offline
         if "checking whether a code change implements" in system:
             return _mock_check(prompt)
+        if "You write a specification from a plain-English description" in system:
+            return _mock_draft(prompt)
+        if "You estimate how much work a coding agent" in system:
+            return _mock_sizes(prompt)
         round_no = _extract_round(prompt)
         if "You are the editor" in system:
             spec = prompt.split("<spec>", 1)[1].split("</spec>", 1)[0].strip()
@@ -269,6 +273,37 @@ def _mock_check(prompt: str) -> str:
         if files:
             scope.append({"summary": f"Touches a non-goal: {goal.strip()}", "files": files})
     return json.dumps({"requirements": items, "out_of_scope": scope})
+
+
+def _mock_draft(prompt: str) -> str:
+    """One requirement per sentence of the description, each with one criterion."""
+    import re
+
+    desc = prompt.split("<description>", 1)[1].split("</description>", 1)[0].strip()
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", desc) if x.strip()]
+    title = " ".join(re.findall(r"[A-Za-z0-9]+", sentences[0])[:5]) or "Draft"
+    reqs = "\n".join(f"- REQ-{i:03d}: {x.rstrip('.!?')}.\n  - It can be shown that: {x.rstrip('.!?').lower()}."
+                     for i, x in enumerate(sentences, 1))
+    return (f"# {title}\n\n## Goal\n{desc}\n\n## Non-goals\n- Anything the description does not mention.\n\n"
+            f"## Requirements\n{reqs}\n\n## Open questions\n- None.\n")
+
+
+def _mock_sizes(prompt: str) -> str:
+    """Size by the number of acceptance criteria: 0-1 S, 2 M, 3 L, more XL."""
+    import re
+
+    reqs = prompt.split("<requirements>", 1)[1].split("</requirements>", 1)[0]
+    items, current, count = [], None, 0
+    for line in reqs.splitlines() + ["- REQ-END:"]:
+        m = re.match(r"^- (REQ-[\w]+):", line)
+        if m:
+            if current:
+                size = "S" if count <= 1 else "M" if count == 2 else "L" if count == 3 else "XL"
+                items.append({"id": current, "size": size, "reason": f"{count} acceptance criteria"})
+            current, count = m.group(1), 0
+        elif line.startswith("  - "):
+            count += 1
+    return json.dumps({"requirements": items})
 
 
 def _extract_round(prompt: str) -> int:

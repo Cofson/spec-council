@@ -1,0 +1,43 @@
+{
+  "kind": "spec-council-calibration",
+  "schema_version": 1,
+  "source": "default",
+  "note": "Default figures, not measured on your work: rough priors for one Claude Code build of a requirement of each size, by token type. P90 is 2.5x P50. Replace them by running `spec-council actual <spec> --calibrate` after real builds; after five builds your own figures are used.",
+  "agents": {
+    "claude-code": {
+      "model": "claude-opus-5-5",
+      "builds": 0,
+      "sizes": {
+        "XS": {
+          "meaning": "A one-place change: a constant, a flag, a message, a small fix.",
+          "p50": {"input": 5000, "cacheWrite": 60000, "cachedRead": 600000, "output": 8000},
+          "p90": {"input": 12500, "cacheWrite": 150000, "cachedRead": 1500000, "output": 20000}
+        },
+        "S": {
+          "meaning": "One function or endpoint with its tests, in code the agent already knows.",
+          "p50": {"input": 10000, "cacheWrite": 150000, "cachedRead": 1500000, "output": 20000},
+          "p90": {"input": 25000, "cacheWrite": 375000, "cachedRead": 3750000, "output": 50000}
+        },
+        "M": {
+          "meaning": "Several files or one new module, with tests and some reading of existing code.",
+          "p50": {"input": 20000, "cacheWrite": 350000, "cachedRead": 4000000, "output": 50000},
+          "p90": {"input": 50000, "cacheWrite": 875000, "cachedRead": 10000000, "output": 125000}
+        },
+        "L": {
+          "meaning": "A feature across layers (data, logic, interface) or an integration with an outside service.",
+          "p50": {"input": 40000, "cacheWrite": 800000, "cachedRead": 10000000, "output": 120000},
+          "p90": {"input": 100000, "cacheWrite": 2000000, "cachedRead": 25000000, "output": 300000}
+        },
+        "XL": {
+          "meaning": "A subsystem, a migration, or anything with many unknowns. Consider splitting it.",
+          "p50": {"input": 80000, "cacheWrite": 2000000, "cachedRead": 25000000, "output": 300000},
+          "p90": {"input": 200000, "cacheWrite": 5000000, "cachedRead": 62500000, "output": 750000}
+        }
+      }
+    }
+  },
+  "overhead_default": {
+    "review": {"cost_usd": 1.5, "note": "3 rounds, 3 reviewers + editor through Claude Code"},
+    "check": {"cost_usd": 0.3, "note": "3 reviewers through Claude Code"}
+  }
+}

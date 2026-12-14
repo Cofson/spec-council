@@ -31,7 +31,8 @@ def test_versions_match():
 
 def test_every_skill_has_name_and_description():
     skills = sorted((ROOT / "skills").glob("*/SKILL.md"))
-    assert {p.parent.name for p in skills} == {"new", "review", "lock", "implement", "check", "benchmark"}
+    assert {p.parent.name for p in skills} == {"new", "review", "lock", "implement", "check", "benchmark",
+                                                "estimate", "actual", "build"}
     for p in skills:
         head = p.read_text().split("---")[1]
         assert f"name: {p.parent.name}" in head and "description:" in head

@@ -1,15 +1,18 @@
 # spec-council
 
-Spec-first workflow for coding agents. Write a spec, let several LLM reviewers attack it, lock the approved version, implement against it, then check whether the code change actually does what the spec asks, and nothing else.
+Spec-first workflow for coding agents. Describe what to build in plain English (or write the spec yourself), let several LLM reviewers attack it, lock the approved version, **see what it will cost in tokens before any code is written**, implement against it, check whether the code change actually does what the spec asks and nothing else, then see what the build really cost.
 
 ```mermaid
 flowchart LR
-    A[spec-council new] --> B[review: agents critique,<br/>editor proposes revision]
+    A[draft: plain English<br/>or new: template] --> B[review: agents critique,<br/>editor proposes revision]
     B --> C[human approves]
     C --> D[lock: version + hash]
-    D --> E[implement:<br/>agent references REQ IDs]
+    D --> G[estimate: tokens + cost<br/>per requirement, P50/P90]
+    G -->|human approves budget| E[implement:<br/>agent references REQ IDs]
     E --> F[check: diff vs spec,<br/>covered / partial / missing]
     F -->|gaps| E
+    F --> H[actual: real cost<br/>vs estimate]
+    H -->|calibrate| G
 ```
 
 ## Why
@@ -25,11 +28,14 @@ spec-council makes the spec the contract:
 
 | Step | Command | What it does |
 |---|---|---|
+| Draft | `spec-council draft "what to build"` | Spec from a plain-English description; undecided points go to Open questions |
 | Write | `spec-council new "Title"` | Template with goal, non-goals, `REQ-001` requirements with acceptance criteria |
 | Lint | `spec-council lint specs/x.md` | Duplicate or empty IDs, missing criteria, missing non-goals, lock drift |
 | Review | `spec-council review specs/x.md` | Multi-round adversarial review; writes a **proposed** spec for human review |
 | Lock | `spec-council lock specs/x.md` | Marks the spec locked, bumps the version, records a hash of the requirements |
+| Estimate | `spec-council estimate specs/x.md` | Tokens and cost to build it with Claude Code, per requirement, as P50/P90 ranges |
 | Check | `spec-council check specs/x.md` | Per-requirement status for the change, plus scope creep |
+| Actual | `spec-council actual specs/x.md` | What the build really cost, next to the estimate; `--calibrate` learns from it |
 | Benchmark | `spec-council benchmark` | Accuracy of `check` on cases with known answers |
 | MCP | `spec-council mcp` | The same tools for Cursor, Codex and other MCP clients |
 
@@ -181,9 +187,9 @@ Ten cases show direction, not a precise rate, and model answers vary between run
 /plugin install spec-council@cofson
 ```
 
-Skills: `/spec-council:new`, `/spec-council:review`, `/spec-council:lock`, `/spec-council:implement`, `/spec-council:check`, `/spec-council:benchmark`. The plugin runs the bundled package through `scripts/spec-council` (Python 3.11+, no dependencies, no pip install), and by default the reviewers go through your local Claude Code CLI, so no API keys are needed.
+Skills: `/spec-council:build` (the whole flow below), `/spec-council:new`, `/spec-council:review`, `/spec-council:lock`, `/spec-council:estimate`, `/spec-council:implement`, `/spec-council:check`, `/spec-council:actual`, `/spec-council:benchmark`. The plugin runs the bundled package through `scripts/spec-council` (Python 3.11+, no dependencies, no pip install), and by default the reviewers go through your local Claude Code CLI, so no API keys are needed.
 
-Each skill pre-approves the commands it needs in `allowed-tools`, so Claude Code does not ask before every step: the spec-council launcher for all skills, plus `git status/diff/add/commit` for `implement` and `git add/commit` for `lock`. Any other command still goes through your normal permission settings.
+Each skill pre-approves the commands it needs in `allowed-tools`, so Claude Code does not ask before every step: the spec-council launcher for all skills, plus `git status/diff/add/commit/branch/switch/rev-parse` for `implement` and `build`, and `git add/commit` for `lock`. Any other command still goes through your normal permission settings.
 
 ### As a CLI
 
@@ -204,9 +210,44 @@ Every `check`, `review` and `benchmark` says what it used, e.g. `Cost of this ch
 - API providers (Anthropic, OpenAI, Gemini) report tokens only. Prices change too often to hard-code.
 - Where it is recorded: `check --json` and the benchmark JSON have a `usage` object, and `review` writes `usage.json` next to the proposed spec.
 
+## Estimate before, actual after
+
+Coding agents spend tokens you only see afterwards, if at all. spec-council puts a price on a spec **before** it is built, then measures what the build really cost, so the next estimate is better.
+
+```bash
+spec-council draft "A URL shortener. Users paste a long URL and get a short code. ..."
+git switch -c spec/a-url-shortener      # the build is measured on the spec's branch
+spec-council lock specs/a-url-shortener.md
+spec-council estimate specs/a-url-shortener.md
+# ... build it (e.g. /spec-council:implement), then:
+spec-council actual specs/a-url-shortener.md --calibrate
+```
+
+In Claude Code, `/spec-council:build "<description>"` runs these steps and **stops after the estimate until you approve the cost**.
+
+**Estimate.** One model call puts each requirement in a size class (XS, S, M, L, XL) with a reason. The rest is arithmetic: a calibration table gives P50 and P90 tokens per size and token type (cache reads, cache writes, input, output), and list prices turn them into dollars. Same sizes, same numbers. You always get a range, never one figure. Example output (one row shown):
+
+> **Total: $5.96 likely (P50), up to $14.90 (P90)** · 6.7M–16.8M tokens
+>
+> | ID | Requirement | Size | Why | Tokens P50–P90 | Cost P50–P90 |
+> |---|---|---|---|---|---|
+> | REQ-002 | Users paste a long URL and get a short code. | S | one endpoint and its tests | 1.7M–4.2M | $1.49–$3.73 |
+
+The report also shows spec-council's own overhead (a review and a check, averaged from your past runs), and, if [noetivus](https://github.com/cofson/noetivus) is installed, a **Your spending** section: your top three noetivus recommendations from the last 30 days, scaled to this build as upper bounds. Every estimate is saved to `runs/estimates/<id>-v<version>.json` with the spec's requirements hash; `--json` prints it.
+
+**Calibration, honestly.** Out of the box the table holds default priors, not measurements, and every estimate says so: *"uncalibrated: based on default figures, not your history"*. They get replaced by your own data:
+
+- `spec-council actual <spec>` asks noetivus for the Claude Code sessions in this repository (and its worktrees), on the spec's branch, since the spec was locked, and prints the real tokens and cost next to the estimate (actual / P50).
+- `--calibrate` records the build in `~/.spec-council/calibration-history.json`: only size classes and token and dollar totals, never prompts, code or file names. From five builds on, it writes `~/.spec-council/calibration.json`, scaled per token type by how your builds compared with the defaults, and estimates say *"calibrated on N of your builds"*.
+- A team can commit its own `.spec-council/calibration.json`; it takes precedence.
+
+**Where the numbers come from.** Prices: noetivus' built-in list prices when available, otherwise a bundled copy (the date is in every report). Actual cost: noetivus reads Claude Code's local transcripts; nothing leaves your machine. `lock` records the time (`locked_at_time`) and the git branch, which is why you switch to `spec/<id>` before locking. On Pro, Max, Team and Enterprise seats the dollar figures are API-equivalent usage, not a bill.
+
+**Limits.** Size classes come from a model and can be wrong; check the "Why" column. Only Claude Code is calibrated so far: estimates and actuals carry an `agent` field, and other agents get an error instead of borrowed figures. Actual cost is per spec, not per requirement, and a session that also did other work on the same branch is counted (the report warns when sessions also ran outside the window or branch).
+
 ## Use from Cursor, Codex and other MCP clients
 
-`spec-council mcp` runs an MCP server over stdio, with the tools `spec_new`, `spec_lint`, `spec_lock`, `spec_check` and `spec_review`.
+`spec-council mcp` runs an MCP server over stdio, with the tools `spec_draft`, `spec_new`, `spec_lint`, `spec_lock`, `spec_check` and `spec_review`.
 
 **Install it once:** `pip install git+https://github.com/cofson/spec-council`, Python 3.11+.
 

@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 REQ_RE = re.compile(r"^(\s*)[-*+]\s+\**\s*(REQ-\d{1,4})\s*\**\s*[:.)\-–]?\s*(.*)$")
@@ -173,8 +173,14 @@ def requirements_hash(spec: Spec) -> str:
     return h.hexdigest()[:16]
 
 
-def lock(text: str, today: date | None = None) -> tuple[str, Spec]:
-    """Return the spec text marked as locked, with a bumped version and a requirements hash."""
+def lock(text: str, today: date | None = None, now: datetime | None = None,
+         branch: str | None = None) -> tuple[str, Spec]:
+    """Return the spec text marked as locked, with a bumped version and a requirements hash.
+
+    Also records when (locked_at_time, with time zone) and on which git branch the
+    spec was locked, so `spec-council actual` can measure the build from that point.
+    Neither is part of the requirements hash.
+    """
     spec = parse(text)
     errors = [f for f in lint(spec) if f.level == "error"]
     if errors:
@@ -183,7 +189,10 @@ def lock(text: str, today: date | None = None) -> tuple[str, Spec]:
     meta.setdefault("title", spec.title)
     meta["status"] = "locked"
     meta["version"] = str(spec.version + 1)
-    meta["locked_at"] = (today or date.today()).isoformat()
+    moment = now or datetime.now().astimezone()
+    meta["locked_at"] = (today or moment.date()).isoformat()
+    meta["locked_at_time"] = moment.isoformat(timespec="seconds")
+    meta["branch"] = (branch or "none").strip() or "none"
     meta["locked_hash"] = requirements_hash(spec)
     new_text = render_frontmatter(meta) + spec.body
     return new_text, parse(new_text)
