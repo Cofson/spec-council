@@ -339,7 +339,11 @@ def test_req010_actual_calls_noetivus_with_filters_and_compares(tmp_path, monkey
     assert main(["estimate", str(p), "--config", str(MOCK)]) == 0
     fake, log = _fake_noetivus(tmp_path, ACTUAL_REPORT)
     a = act.measure(s.load(p), p, noetivus_path=str(fake), project=repo)
-    args = json.loads(log.read_text().splitlines()[-1])
+    calls = [json.loads(x) for x in log.read_text().splitlines()]
+    assert len(calls) == 3  # the build (repo + branch), everything since the lock, reviewer calls
+    args = calls[0]
+    assert "--branch" not in calls[1] and "--cwd" not in calls[1]
+    assert calls[2][calls[2].index("--cwd") + 1].endswith("reviewer-runs")
     assert args[:4] == ["--since", spec.meta["locked_at_time"], "--branch", "spec/shop"]
     assert args[args.index("--cwd") + 1] == str(repo.resolve())
     assert args[-1] == "--json"
@@ -355,6 +359,72 @@ def test_req010_branch_falls_back_to_spec_branch_when_locked_on_main(tmp_path):
     assert "spec/shop" in act.spec_branch(spec, "shop")[1]
     _, spec2 = s.lock(SPEC, branch="feature/x")
     assert act.spec_branch(spec2, "shop") == ("feature/x", None)
+
+
+def _routing_noetivus(tmp_path, repo_report, all_report, reviewer_report):
+    """A fake noetivus that answers per query: the build, everything since the lock, or reviewer calls."""
+    script = tmp_path / "routing-noetivus"
+    script.write_text(f"""#!{sys.executable}
+import json, sys
+a = sys.argv[1:]
+if "--branch" in a:
+    print(json.dumps({repo_report!r}))
+elif "--cwd" in a:
+    print(json.dumps({reviewer_report!r}))
+else:
+    print(json.dumps({all_report!r}))
+""")
+    script.chmod(0o755)
+    return script
+
+
+def _report(sessions, cost):
+    return {**ACTUAL_REPORT, "totals": {"sessions": sessions, "partialSessions": 0, "messages": sessions * 10},
+            "costUsd": {"total": cost}}
+
+
+def test_reviewer_calls_run_outside_the_project(tmp_path, monkeypatch, isolated_home):
+    seen = tmp_path / "cwd.txt"
+    fake = tmp_path / "claude"
+    fake.write_text(f"#!/bin/sh\ncat > /dev/null\npwd > {seen}\n"
+                    "echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"VERDICT: APPROVE\",\"total_cost_usd\":0.01,\"usage\":{}}'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("SPEC_COUNCIL_CLAUDE_BIN", str(fake))
+    monkeypatch.chdir(tmp_path)
+    make_provider("claude-cli", "").complete("sys", "prompt")
+    assert Path(seen.read_text().strip()).resolve() == (isolated_home / "reviewer-runs").resolve()
+
+
+def test_actual_reports_reviewer_and_outside_spend(tmp_path, monkeypatch):
+    repo = _git_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    p = _spec_file(repo)
+    assert main(["lock", str(p)]) == 0
+    assert main(["estimate", str(p), "--config", str(MOCK)]) == 0
+    # The case found on a real run: the build ran from the home folder, so the
+    # repository shows only a little, and most of the spend is outside it.
+    fake = _routing_noetivus(tmp_path, _report(1, 0.40), _report(4, 9.70), _report(2, 0.30))
+    a = act.measure(s.load(p), p, noetivus_path=str(fake), project=repo)
+    assert a.cost_usd == pytest.approx(0.40)
+    assert a.reviewer_sessions == 2 and a.reviewer_usd == pytest.approx(0.30)
+    assert a.outside_sessions == 1 and a.outside_usd == pytest.approx(9.00)
+    md = act.to_markdown(a)
+    assert "reviewer calls since the lock: $0.30" in md
+    assert "$9.00 was spent in 1 other Claude Code session(s)" in md
+    with pytest.raises(ValueError, match="build probably ran from another folder"):
+        act.calibrate(a, project=repo)
+    assert "Calibration history: 1 build(s)" in act.calibrate(a, project=repo, force=True)
+
+
+def test_actual_no_outside_warning_when_everything_is_accounted_for(tmp_path, monkeypatch):
+    repo = _git_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    p = _spec_file(repo)
+    assert main(["lock", str(p)]) == 0
+    fake = _routing_noetivus(tmp_path, _report(2, 5.0), _report(4, 5.3), _report(2, 0.3))
+    a = act.measure(s.load(p), p, noetivus_path=str(fake), project=repo)
+    assert a.outside_sessions == 0 and a.outside_usd == pytest.approx(0, abs=1e-9)
+    assert "outside this repository. It is not counted" not in act.to_markdown(a)
 
 
 def _record(repo, p, fake, version_label):
@@ -404,6 +474,8 @@ def test_req012_and_req013_skills_describe_branch_and_approval_stop():
     for step in ("draft", "lock", "estimate", "STOP and wait for approval", "/spec-council:check", "actual"):
         assert step in build, step
     assert "Never push" in build and "AI attribution" in build
+    assert "git rev-parse --show-prefix" in build and "do not work around it with `cd`" in build
+    assert "git rev-parse --show-prefix" in implement
 
 
 def test_req014_agent_field_and_unknown_agent(tmp_path, monkeypatch):

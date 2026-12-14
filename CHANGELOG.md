@@ -2,6 +2,18 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.6.1] - 2026-12-15
+
+Fixes from the first real run of `/spec-council:build` (macOS, Claude Code, Opus 5.5).
+
+### Fixed
+- **Builds started outside the repository were not counted.** Claude Code was started in the home folder and reached the project with `cd`; its transcripts carry the home folder, so `actual` reported $0.40 for a full build. `/spec-council:build` and `/spec-council:implement` now check first that Claude Code runs in the repository root (`git rev-parse --show-prefix`) and stop or ask if not.
+- **spec-council's own reviewer calls were counted as build cost.** The `claude-cli` provider now runs `claude -p` in `~/.spec-council/reviewer-runs/` (tools are off, so they never needed the project folder). Their cost is still reported by each command, and `actual` lists it separately.
+
+### Added
+- `actual` reports what was spent since the lock in other folders, with a warning that a build run from outside the repository is not counted.
+- `actual --calibrate` refuses when more was spent outside the repository than inside it since the lock; `--force` overrides when that spend was unrelated work.
+
 ## [0.6.0] - 2026-12-14
 
 Budgeted build: plain English to spec, token estimate before building, actual cost after. Spec: `specs/budgeted-build.md`.

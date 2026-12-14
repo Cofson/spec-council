@@ -172,6 +172,21 @@ class GeminiProvider(Provider):
         return "".join(p.get("text", "") for p in parts)
 
 
+def reviewer_dir() -> str:
+    """Folder the `claude` reviewer calls run in.
+
+    Reviewers get the spec and diff in the prompt and have tools turned off, so
+    they never need the project folder. Running them outside it keeps their
+    transcripts out of the build's actual cost (`spec-council actual` counts
+    sessions in the repository) and keeps the project's CLAUDE.md out of their
+    context. Their cost is reported separately, as before.
+    """
+    base = os.environ.get("SPEC_COUNCIL_HOME") or os.path.join(os.path.expanduser("~"), ".spec-council")
+    path = os.path.join(base, "reviewer-runs")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
 class ClaudeCLIProvider(Provider):
     """Runs the local `claude` CLI in print mode, with tools turned off.
 
@@ -190,7 +205,8 @@ class ClaudeCLIProvider(Provider):
         if self.model:
             cmd += ["--model", self.model]
         try:
-            proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=self.timeout)
+            proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=self.timeout,
+                                  cwd=reviewer_dir())
         except subprocess.TimeoutExpired as e:
             raise ProviderError(f"claude CLI timed out after {self.timeout}s") from e
         if proc.returncode != 0:

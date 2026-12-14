@@ -243,6 +243,10 @@ The report also shows spec-council's own overhead (a review and a check, average
 
 **Where the numbers come from.** Prices: noetivus' built-in list prices when available, otherwise a bundled copy (the date is in every report). Actual cost: noetivus reads Claude Code's local transcripts; nothing leaves your machine. `lock` records the time (`locked_at_time`) and the git branch, which is why you switch to `spec/<id>` before locking. On Pro, Max, Team and Enterprise seats the dollar figures are API-equivalent usage, not a bill.
 
+**Start Claude Code inside the repository.** `actual` counts the sessions whose working folder is the repository (or one of its worktrees). A session started elsewhere, for example in your home folder, and pointed at the project with `cd`, is not counted. `/spec-council:build` checks this first and stops if it is not the case. `actual` also shows what was spent since the lock outside the repository, and `--calibrate` refuses when that is more than the build itself (use `--force` if it was unrelated work).
+
+spec-council's own reviewer calls (`claude -p` for draft, review, estimate and check) run in `~/.spec-council/reviewer-runs/`, not in the project, so they do not inflate the build's actual cost; `actual` lists them separately.
+
 **Limits.** Size classes come from a model and can be wrong; check the "Why" column. Only Claude Code is calibrated so far: estimates and actuals carry an `agent` field, and other agents get an error instead of borrowed figures. Actual cost is per spec, not per requirement, and a session that also did other work on the same branch is counted (the report warns when sessions also ran outside the window or branch).
 
 ## Use from Cursor, Codex and other MCP clients
