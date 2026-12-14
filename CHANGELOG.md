@@ -2,6 +2,14 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.6.2] - 2026-12-15
+
+From the second real run (CLI todo app: estimate $6.56, actual $0.54).
+
+### Fixed
+- **The build window now ends at the last commit on the spec branch**, not when `actual` runs. Running `actual --calibrate` after the build measured again "until now" and added the agent's summary and the chat after the build ($0.54 became $0.61 in the history). `--until now` restores the old behaviour; a date or date-time is passed through. The report says where the window ends and why.
+- "Your spending" leaves out recommendations worth $0.00 on this build instead of listing "up to $0.00".
+
 ## [0.6.1] - 2026-12-15
 
 Fixes from the first real run of `/spec-council:build` (macOS, Claude Code, Opus 5.5).

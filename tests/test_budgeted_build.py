@@ -427,6 +427,50 @@ def test_actual_no_outside_warning_when_everything_is_accounted_for(tmp_path, mo
     assert "outside this repository. It is not counted" not in act.to_markdown(a)
 
 
+def test_window_ends_at_last_commit_on_the_spec_branch(tmp_path, monkeypatch):
+    import time
+    repo = _git_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    p = _spec_file(repo)
+    assert main(["lock", str(p)]) == 0
+    fake, log = _fake_noetivus(tmp_path, ACTUAL_REPORT)
+    # No commit after the lock yet: measure up to now, and say why.
+    a = act.measure(s.load(p), p, noetivus_path=str(fake), project=repo)
+    assert a.until is None and "no commit on spec/shop after the lock" in a.until_source
+    assert "--until" not in json.loads(log.read_text().splitlines()[0])
+    # The build ends with a commit: that is where the window ends.
+    time.sleep(1.1)
+    (repo / "app.py").write_text("print('x')\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "REQ-001: app"], cwd=repo, check=True)
+    last = subprocess.run(["git", "log", "-1", "--format=%cI"], cwd=repo, capture_output=True, text=True).stdout.strip()
+    log.write_text("")
+    a = act.measure(s.load(p), p, noetivus_path=str(fake), project=repo)
+    assert a.until == last and a.until_source == "last commit on spec/shop"
+    for call in log.read_text().splitlines():  # build, all since lock, reviewers: same window
+        args = json.loads(call)
+        assert args[args.index("--until") + 1] == last
+    assert "Window ends: last commit on spec/shop" in act.to_markdown(a)
+    # --until now and an explicit --until override it.
+    assert act.measure(s.load(p), p, until="now", noetivus_path=str(fake), project=repo).until is None
+    given = act.measure(s.load(p), p, until="2026-12-31", noetivus_path=str(fake), project=repo)
+    assert given.until == "2026-12-31" and given.until_source == "given with --until"
+
+
+def test_spending_leaves_out_tips_worth_nothing_on_this_build(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    report = {"totals": {"messages": 50}, "costUsd": {"total": 100.0}, "recommendations": [
+        {"title": "Zero", "confidence": "high", "evidence": "e0", "estimateUsd": 0.0},
+        {"title": "A", "confidence": "high", "evidence": "e1", "estimateUsd": 30.0},
+        {"title": "B", "confidence": "low", "evidence": "e2", "estimateUsd": 10.0},
+        {"title": "C", "confidence": "low", "evidence": "e3", "estimateUsd": 5.0}]}
+    fake, _ = _fake_noetivus(tmp_path, report)
+    p = _spec_file(tmp_path)
+    e = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path, noetivus_path=str(fake))
+    assert [i["title"] for i in e.spending["items"]] == ["A", "B", "C"]
+    assert "$0.00 on this build" not in est.to_markdown(e)
+
+
 def _record(repo, p, fake, version_label):
     a = act.measure(s.load(p), p, noetivus_path=str(fake), project=repo)
     return act.calibrate(a, project=repo)

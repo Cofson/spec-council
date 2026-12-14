@@ -64,7 +64,8 @@ def main(argv: list[str] | None = None) -> int:
 
     actual = sub.add_parser("actual", help="Actual Claude Code cost of building a locked spec (needs noetivus)")
     actual.add_argument("spec", type=Path)
-    actual.add_argument("--until", help="End of the build window (YYYY-MM-DD or ISO date-time with zone; default: now)")
+    actual.add_argument("--until", help="End of the build window: YYYY-MM-DD, an ISO date-time with zone, or 'now' "
+                             "(default: the last commit on the spec branch)")
     actual.add_argument("--branch", help="Branch the build ran on (default: recorded at lock time, else spec/<id>)")
     actual.add_argument("--noetivus", help="noetivus folder or script (else NOETIVUS_PATH, else `noetivus` on PATH)")
     actual.add_argument("--calibrate", action="store_true",

@@ -237,7 +237,7 @@ The report also shows spec-council's own overhead (a review and a check, average
 
 **Calibration, honestly.** Out of the box the table holds default priors, not measurements, and every estimate says so: *"uncalibrated: based on default figures, not your history"*. They get replaced by your own data:
 
-- `spec-council actual <spec>` asks noetivus for the Claude Code sessions in this repository (and its worktrees), on the spec's branch, since the spec was locked, and prints the real tokens and cost next to the estimate (actual / P50).
+- `spec-council actual <spec>` asks noetivus for the Claude Code sessions in this repository (and its worktrees), on the spec's branch, from the lock to the **last commit on that branch** (the build ends with a commit; the agent's summary and later chat are not counted; `--until now` or a date overrides), and prints the real tokens and cost next to the estimate (actual / P50).
 - `--calibrate` records the build in `~/.spec-council/calibration-history.json`: only size classes and token and dollar totals, never prompts, code or file names. From five builds on, it writes `~/.spec-council/calibration.json`, scaled per token type by how your builds compared with the defaults, and estimates say *"calibrated on N of your builds"*.
 - A team can commit its own `.spec-council/calibration.json`; it takes precedence.
 
