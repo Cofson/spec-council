@@ -2,6 +2,22 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.6.0] - 2026-12-14
+
+Budgeted build: plain English to spec, token estimate before building, actual cost after. Spec: `specs/budgeted-build.md`.
+
+### Added
+- **`spec-council draft "<description>"`** (and `--from FILE`): writes a spec from plain English with one call to the editor model. The result must lint with zero errors, every requirement needs an acceptance criterion, and Goal, Non-goals (at least one) and Open questions must be there; one repair attempt, otherwise nothing is written and the answer is kept under `runs/`. Undecided points go to Open questions. MCP tool `spec_draft`. (REQ-001, REQ-003)
+- **`spec-council estimate <spec>`**: size class per requirement (one model call), then P50/P90 tokens and dollars from a calibration table and list prices. Shows the calibration source, spec-council's own review/check overhead, and, with noetivus, the user's top three spending recommendations scaled to this build as upper bounds. Saved to `runs/estimates/<id>-v<version>.json` with the requirements hash; `--json`, `--model`, `--agent`, `--noetivus`. (REQ-004 to REQ-008, REQ-014)
+- **`spec-council actual <spec>`**: the real Claude Code cost of building a locked spec, via noetivus (sessions in the repository and its worktrees, on the spec's branch, since the lock), next to the saved estimate. `--calibrate` records the build; from five builds on, estimates use a personal table. (REQ-010, REQ-011)
+- Skills: `/spec-council:build` (the whole flow, stopping for approval after the estimate), `/spec-council:estimate`, `/spec-council:actual`. (REQ-013)
+- Offline mock answers for draft and sizing, so the whole flow runs without a model.
+
+### Changed
+- `lock` also records `locked_at_time` (with time zone) and `branch`. Neither is part of the requirements hash, so existing locks stay valid. (REQ-009)
+- `/spec-council:new` drafts from a description when the user gives one, and shows the open questions first. (REQ-002)
+- `/spec-council:implement` works on the spec's own `spec/<id>` branch and asks before switching away from uncommitted work. (REQ-012)
+
 ## [0.5.0] - 2026-12-13
 
 ### Added
