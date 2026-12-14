@@ -22,6 +22,7 @@ from pathlib import Path
 from . import estimate as est
 from . import noetivus as noet
 from .pricing import BUCKETS
+from .providers import reviewer_dir
 from .spec import Spec
 
 MAIN_BRANCHES = {"main", "master", "none", "HEAD", ""}
@@ -88,6 +89,10 @@ class Actual:
     estimate: dict | None
     estimate_note: str | None
     prices_as_of: str
+    outside_sessions: int = 0
+    outside_usd: float = 0.0
+    reviewer_sessions: int = 0
+    reviewer_usd: float = 0.0
 
     @property
     def ratio(self) -> float | None:
@@ -107,6 +112,8 @@ class Actual:
                     "usd_p50": self.estimate["total"]["usd_p50"], "usd_p90": self.estimate["total"]["usd_p90"],
                     "calibration": self.estimate.get("calibration", {}).get("label")},
                 "estimate_note": self.estimate_note,
+                "outside": {"sessions": self.outside_sessions, "cost_usd": round(self.outside_usd, 4)},
+                "reviewers": {"sessions": self.reviewer_sessions, "cost_usd": round(self.reviewer_usd, 4)},
                 "ratio_to_p50": None if self.ratio is None else round(self.ratio, 3)}
 
 
@@ -149,8 +156,22 @@ def measure(spec: Spec, spec_path: Path, *, until: str | None = None, branch: st
         est_note = f"no saved estimate for {spec_id} v{spec.version} (run `spec-council estimate` on the locked spec)"
     elif saved["spec"].get("locked_hash") != spec.meta.get("locked_hash"):
         est_note = "the saved estimate was made on a different version of the requirements"
+    # Everything spent since the lock, and the part that was spec-council's own
+    # reviewer calls (they run in their own folder). What is left happened in
+    # other folders: other work, or this build run from outside the repository.
+    window = ["--since", since] + (["--until", until] if until else [])
+    all_s, all_usd = _totals(noet.run_report(cmd, window))
+    rev_s, rev_usd = _totals(noet.run_report(cmd, window + ["--cwd", reviewer_dir()]))
+    out_s = max(0, all_s - sessions - rev_s)
+    out_usd = max(0.0, all_usd - cost - rev_usd)
     return Actual(spec_id, spec.version, b, note, since, until, len(folders), sessions, partial, messages,
-                  tokens, cost, models, saved, est_note, as_of)
+                  tokens, cost, models, saved, est_note, as_of, out_s, out_usd, rev_s, rev_usd)
+
+
+def _totals(rep: dict) -> tuple[int, float]:
+    if rep.get("empty"):
+        return 0, 0.0
+    return int((rep.get("totals") or {}).get("sessions") or 0), float((rep.get("costUsd") or {}).get("total") or 0)
 
 
 def save(a: Actual, project: Path | None = None) -> Path:
@@ -189,6 +210,14 @@ def to_markdown(a: Actual) -> str:
                      f"Estimate: {est.usd(e['usd_p50'])}–{est.usd(e['usd_p90'])}.")
     if a.estimate_note:
         lines.append(f"Estimate: {a.estimate_note}.")
+    if a.reviewer_sessions:
+        lines += ["", f"spec-council's own reviewer calls since the lock: {est.usd(a.reviewer_usd)} in "
+                  f"{a.reviewer_sessions} session(s). Not part of the build cost; the estimate shows them as overhead."]
+    if a.outside_sessions:
+        lines += ["", f"Warning: {est.usd(a.outside_usd)} was spent in {a.outside_sessions} other Claude Code session(s) "
+                  "since the lock, outside this repository. It is not counted. If this build ran from another folder "
+                  "(Claude Code started outside the repository), the figure above is too low: start Claude Code "
+                  "inside the repository and build again."]
     if a.partial_sessions:
         lines += ["", f"Warning: {a.partial_sessions} session(s) also ran before the lock, on another branch or in "
                   "another folder. Only their matching messages are counted, but shared context means part of "
@@ -209,7 +238,7 @@ def _project_key(project: Path) -> str:
     return hashlib.sha256(top.encode()).hexdigest()[:12]
 
 
-def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_AGENT) -> str:
+def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_AGENT, force: bool = False) -> str:
     """Record this build and rebuild the personal table when there are enough builds. Returns a message."""
     project = project or Path.cwd()
     if not a.estimate:
@@ -219,6 +248,11 @@ def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_A
         raise ValueError(f"The saved estimate is for agent '{a.estimate.get('agent')}', not '{agent}'.")
     if not a.sessions:
         raise ValueError("No matching sessions, so there is nothing to calibrate with.")
+    if a.outside_usd > a.cost_usd and not force:
+        raise ValueError(
+            f"Not calibrated: more was spent outside this repository since the lock ({est.usd(a.outside_usd)}) "
+            f"than inside it ({est.usd(a.cost_usd)}), so the build probably ran from another folder and the "
+            "actual cost is incomplete. If that spend was unrelated work, run again with --force.")
     sizes: dict[str, int] = {}
     for r in a.estimate["requirements"]:
         sizes[r["size"]] = sizes.get(r["size"], 0) + 1

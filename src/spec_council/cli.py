@@ -69,6 +69,8 @@ def main(argv: list[str] | None = None) -> int:
     actual.add_argument("--noetivus", help="noetivus folder or script (else NOETIVUS_PATH, else `noetivus` on PATH)")
     actual.add_argument("--calibrate", action="store_true",
                         help="Add this build to your calibration history (from 5 builds on, estimates use it)")
+    actual.add_argument("--force", action="store_true",
+                        help="Calibrate even when more was spent outside the repository than inside it")
     actual.add_argument("--json", action="store_true", help="Print JSON instead of Markdown")
 
     lint = sub.add_parser("lint", help="Check a spec's structure (IDs, criteria, non-goals)")
@@ -218,7 +220,7 @@ def cmd_actual(args) -> int:
     spec = _load(args.spec)
     result = act.measure(spec, args.spec, until=args.until, branch=args.branch, noetivus_path=args.noetivus)
     saved = act.save(result)
-    message = act.calibrate(result) if args.calibrate else None
+    message = act.calibrate(result, force=args.force) if args.calibrate else None
     if args.json:
         data = result.as_dict()
         if message:

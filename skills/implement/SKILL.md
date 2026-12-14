@@ -6,6 +6,7 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *) Bash(git sta
 
 # Implement against a spec
 
+0. Check that Claude Code was started in the repository root: `git rev-parse --show-prefix` must print an empty line. If it fails or prints a path, tell the user that the build's cost will not be measured from this session (`/spec-council:actual` counts sessions started inside the repository) and ask whether to continue anyway or restart Claude Code from the project root.
 1. Read the spec. If its status is not `locked`, tell the user and ask whether to lock it first (`/spec-council:lock`) or proceed on the draft.
 2. Work on the spec's own branch, `spec/<id>` (`<id>` is the `id:` in the spec's frontmatter). The build's actual cost is measured on that branch, so this matters:
    - Check the current branch with `git rev-parse --abbrev-ref HEAD`.
