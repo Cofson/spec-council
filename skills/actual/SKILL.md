@@ -14,7 +14,8 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
    ```
 
    It needs noetivus (`--noetivus <path>`, `NOETIVUS_PATH`, or a `noetivus` command). If it is missing, tell the user that and stop; do not estimate the actual cost yourself.
-3. Show the user the actual cost, the estimate range, and the ratio actual / P50, plus any warning about sessions that also ran on other work.
+   The build window ends at the last commit on the spec branch, so commit the build first. If the user built without committing, add `--until now`.
+3. Show the user the actual cost, the line saying where the window ends, the estimate range, and the ratio actual / P50, plus any warning about sessions that also ran on other work.
 4. Ask whether to add this build to their calibration history. Only if they agree:
 
    ```bash

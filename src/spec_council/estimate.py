@@ -260,9 +260,13 @@ def spending(noetivus_cmd: list[str] | None, build_usd_p50: float, error: str | 
         return {"skipped": f"noetivus found no Claude Code sessions in the last {days} days"}
     total = float((rep.get("costUsd") or {}).get("total") or 0)
     items = []
-    for r in (rep.get("recommendations") or [])[:3]:
+    for r in rep.get("recommendations") or []:
+        if len(items) == 3:
+            break
         saved = float(r.get("estimateUsd") or 0)
         share = saved / total if total > 0 else 0.0
+        if round(build_usd_p50 * share, 2) <= 0:
+            continue  # nothing to gain on this build: leave it out rather than show "up to $0.00"
         items.append({"title": r.get("title", ""), "confidence": r.get("confidence", ""),
                       "evidence": r.get("evidence", ""), "period_upper_bound_usd": round(saved, 2),
                       "share_of_period_cost": round(share, 4),

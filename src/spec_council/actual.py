@@ -93,6 +93,7 @@ class Actual:
     outside_usd: float = 0.0
     reviewer_sessions: int = 0
     reviewer_usd: float = 0.0
+    until_source: str = ""
 
     @property
     def ratio(self) -> float | None:
@@ -104,7 +105,7 @@ class Actual:
     def as_dict(self) -> dict:
         return {"kind": "spec-council-actual", "schema_version": 1,
                 "spec": {"id": self.spec_id, "version": self.version}, "branch": self.branch,
-                "branch_note": self.branch_note, "window": {"since": self.since, "until": self.until},
+                "branch_note": self.branch_note, "window": {"since": self.since, "until": self.until, "until_source": self.until_source},
                 "folders": self.folders, "sessions": self.sessions, "partial_sessions": self.partial_sessions,
                 "messages": self.messages, "tokens": self.tokens, "cost_usd": round(self.cost_usd, 4),
                 "models": self.models, "prices_as_of": self.prices_as_of,
@@ -133,6 +134,7 @@ def measure(spec: Spec, spec_path: Path, *, until: str | None = None, branch: st
     else:
         b, note = spec_branch(spec, spec_id)
     folders = repo_folders(spec_path.resolve().parent)
+    until, until_source = build_end(until, b, since, spec_path.resolve().parent)
     cmd = noet.locate(noetivus_path)
     args = ["--since", since, "--branch", b]
     for f in folders:
@@ -165,7 +167,30 @@ def measure(spec: Spec, spec_path: Path, *, until: str | None = None, branch: st
     out_s = max(0, all_s - sessions - rev_s)
     out_usd = max(0.0, all_usd - cost - rev_usd)
     return Actual(spec_id, spec.version, b, note, since, until, len(folders), sessions, partial, messages,
-                  tokens, cost, models, saved, est_note, as_of, out_s, out_usd, rev_s, rev_usd)
+                  tokens, cost, models, saved, est_note, as_of, out_s, out_usd, rev_s, rev_usd, until_source)
+
+
+def build_end(until: str | None, branch: str, since: str, cwd: Path) -> tuple[str | None, str]:
+    """Where the build window ends, and why.
+
+    Default: the last commit on the spec branch. The build ends with a commit;
+    what comes after (the agent's summary, questions, calibration) is not part
+    of building, and measuring "until now" would count it, and count it again
+    on every later run. `--until now` measures up to now; any other value is
+    passed to noetivus as given.
+    """
+    if until and until.lower() != "now":
+        return until, "given with --until"
+    if until:
+        return None, "now (--until now)"
+    last = _git(["log", "-1", "--format=%cI", branch, "--"], cwd)
+    if last:
+        try:
+            if datetime.fromisoformat(last) > datetime.fromisoformat(since):
+                return last, f"last commit on {branch}"
+        except ValueError:
+            pass
+    return None, f"now: no commit on {branch} after the lock yet"
 
 
 def _totals(rep: dict) -> tuple[int, float]:
@@ -185,7 +210,12 @@ def to_markdown(a: Actual) -> str:
     total_tokens = sum(a.tokens.values())
     lines = [f"# Actual cost: {a.spec_id} v{a.version}", "",
              f"Claude Code sessions in this repository ({a.folders} folder(s)) on branch `{a.branch}`, "
-             f"since {a.since}" + (f" until {a.until}" if a.until else "") + "."]
+             f"since {a.since}" + (f" until {a.until}" if a.until else " until now") + "."]
+    if a.until_source:
+        lines.append(f"Window ends: {a.until_source}." + (
+            " Messages after it (summaries, questions) are not part of the build. Uncommitted work after the last "
+            "commit is not counted either: commit it, or pass --until now." if a.until_source.startswith("last commit")
+            else ""))
     if a.branch_note:
         lines.append(f"Note: {a.branch_note}.")
     lines += ["", f"**{est.usd(a.cost_usd)}** at list price" + (f" (prices as of {a.prices_as_of})" if a.prices_as_of else "")
