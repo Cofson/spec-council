@@ -1,0 +1,447 @@
+"""Tests for specs/budgeted-build.md: draft, estimate, lock metadata, actual, calibration."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from spec_council import actual as act
+from spec_council import estimate as est
+from spec_council import spec as s
+from spec_council.cli import main
+from spec_council.draft import DraftError, draft, problems
+from spec_council.mcp_server import Server
+from spec_council.providers import Provider, make_provider
+
+ROOT = Path(__file__).resolve().parent.parent
+MOCK = ROOT / "examples" / "agents.mock.toml"
+NODE = shutil.which("node")  # found before the fixture narrows PATH
+
+SPEC = """---
+id: shop
+title: Shop
+status: draft
+version: 0
+---
+
+# Shop
+
+## Goal
+A tiny shop.
+
+## Non-goals
+- Payments.
+
+## Requirements
+- REQ-001: List products.
+  - The list shows name and price.
+- REQ-002: Add to cart.
+  - The cart shows the item.
+  - The total updates.
+- REQ-003: Checkout summary.
+  - Shows items.
+  - Shows total.
+  - Shows tax.
+
+## Open questions
+- None.
+"""
+
+
+class Scripted(Provider):
+    """Returns the given answers in order and records the prompts."""
+
+    def __init__(self, answers):
+        super().__init__(name="scripted", model="")
+        self.answers, self.prompts = list(answers), []
+
+    def complete(self, system, prompt):
+        self.prompts.append(prompt)
+        self.usage.add(10, 5, 0.01)
+        return self.answers.pop(0)
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("SPEC_COUNCIL_HOME", str(home))
+    monkeypatch.delenv("NOETIVUS_PATH", raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")  # no `noetivus` command unless a test adds one
+    return home
+
+
+# -- REQ-001..003: draft ---------------------------------------------------------
+
+def test_req001_draft_writes_a_linted_spec_with_open_questions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["draft", "Users can sign up with email. Admins can ban users.", "--config", str(MOCK)]) == 0
+    files = list((tmp_path / "specs").glob("*.md"))
+    assert len(files) == 1
+    spec = s.load(files[0])
+    assert [f for f in s.lint(spec) if f.level == "error"] == []
+    assert spec.status == "draft" and spec.version == 0
+    assert [r.id for r in spec.requirements] == ["REQ-001", "REQ-002"]
+    assert all(r.criteria for r in spec.requirements)
+    assert any("open question" in h.lower() for h in spec.headings)
+    assert problems(spec.body) == []
+
+
+def test_req001_draft_does_not_overwrite_without_force(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "specs" / "x.md"
+    out.parent.mkdir()
+    out.write_text("keep")
+    assert main(["draft", "Something small.", "--out", str(out), "--config", str(MOCK)]) == 2
+    assert out.read_text() == "keep"
+    assert main(["draft", "Something small.", "--out", str(out), "--force", "--config", str(MOCK)]) == 0
+    assert "REQ-001" in out.read_text()
+
+
+def test_req001_draft_prints_its_cost(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    main(["draft", "A counter that resets daily.", "--config", str(MOCK)])
+    assert "Cost of this draft:" in capsys.readouterr().out
+
+
+def test_req001_draft_repairs_once_then_fails_without_writing(tmp_path, monkeypatch):
+    bad = "# T\n\n## Goal\nx\n\n## Requirements\n- REQ-001: Do it.\n"  # no criteria, no non-goals, no open questions
+    good = "# T\n\n## Goal\nx\n\n## Non-goals\n- y\n\n## Requirements\n- REQ-001: Do it.\n  - Done.\n\n## Open questions\n- None.\n"
+    p = Scripted([bad, good])
+    result = draft("do it", p)
+    assert result.attempts == 2 and "Your previous answer had these problems" in p.prompts[1]
+    assert "status: draft" in result.text
+    with pytest.raises(DraftError):
+        draft("do it", Scripted([bad, bad]))
+
+
+def test_req001_ambiguity_goes_to_open_questions_prompt():
+    from spec_council.draft import DRAFT_SYSTEM
+    assert "Never decide something the description leaves open" in DRAFT_SYSTEM
+
+
+def test_req003_mcp_spec_draft_respects_root_and_arguments(tmp_path):
+    srv = Server(tmp_path, MOCK)
+    res = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                      "params": {"name": "spec_draft", "arguments": {"description": "A todo list. Items can be done."}}})
+    assert not res["result"]["isError"], res
+    assert list((tmp_path / "specs").glob("*.md"))
+    outside = srv.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                          "params": {"name": "spec_draft", "arguments": {"description": "x.", "path": "../evil.md"}}})
+    assert outside["result"]["isError"] and "inside the project" in outside["result"]["content"][0]["text"]
+    unknown = srv.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                          "params": {"name": "spec_draft", "arguments": {"description": "x.", "bogus": 1}}})
+    assert unknown["result"]["isError"]
+
+
+# -- REQ-004..008: estimate ------------------------------------------------------
+
+def _spec_file(tmp_path, text=SPEC):
+    p = tmp_path / "specs" / "shop.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+    return p
+
+
+def test_req004_every_requirement_once_with_ranges_and_total(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    e = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    assert [r.id for r in e.rows] == ["REQ-001", "REQ-002", "REQ-003"]
+    assert [r.size for r in e.rows] == ["S", "M", "L"]
+    for r in e.rows:
+        assert r.usd_p90 > r.usd_p50 > 0
+    assert e.total["usd_p50"] == pytest.approx(sum(r.usd_p50 for r in e.rows), abs=1e-3)
+    assert e.total["usd_p90"] == pytest.approx(sum(r.usd_p90 for r in e.rows), abs=1e-3)
+    md = est.to_markdown(e)
+    assert "P50" in md and "P90" in md and e.model in md and e.prices_as_of in md
+    assert "Cost of this estimate:" in md
+
+
+def test_req005_same_classes_same_numbers_and_uncalibrated_label(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    a = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    b = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    assert a.total == b.total
+    assert a.calibration == "uncalibrated: based on default figures, not your history"
+    assert "uncalibrated" in est.to_markdown(a)
+
+
+def test_req005_project_table_is_used_and_editable(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    table = est.default_table()
+    table["source"] = "team"
+    for size in table["agents"]["claude-code"]["sizes"].values():
+        for q in ("p50", "p90"):
+            size[q] = {k: v * 2 for k, v in size[q].items()}
+    (tmp_path / ".spec-council").mkdir()
+    (tmp_path / ".spec-council" / "calibration.json").write_text(json.dumps(table))
+    p = _spec_file(tmp_path)
+    doubled = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    (tmp_path / ".spec-council" / "calibration.json").unlink()
+    base = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    assert doubled.total["usd_p50"] == pytest.approx(2 * base.total["usd_p50"], rel=1e-6)
+    assert doubled.calibration == "custom table (team)"
+
+
+def test_req006_overhead_uses_past_runs_or_default(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    o = est.overhead(tmp_path / "runs", est.default_table())
+    assert "bundled default" in o["review"]["source"] and o["total_usd"] == pytest.approx(1.8)
+    (tmp_path / "runs" / "r1").mkdir(parents=True)
+    (tmp_path / "runs" / "r1" / "usage.json").write_text(json.dumps({"calls": 9, "cost_usd": 2.0}))
+    (tmp_path / "runs" / "check.json").write_text(json.dumps(
+        {"summary": {}, "requirements": [], "usage": {"calls": 3, "cost_usd": 0.5}}))
+    o = est.overhead(tmp_path / "runs", est.default_table())
+    assert o["review"]["cost_usd"] == 2.0 and "average of 1 past review" in o["review"]["source"]
+    assert o["check"]["cost_usd"] == 0.5
+
+
+def test_req007_saved_with_hash_draft_marked_and_json_output(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    assert main(["estimate", str(p), "--config", str(MOCK)]) == 0
+    out = capsys.readouterr().out
+    assert "Draft: the spec can still change" in out
+    saved = json.loads((tmp_path / "runs" / "estimates" / "shop-v0.json").read_text())
+    assert saved["spec"]["requirements_hash"] == s.requirements_hash(s.load(p))
+    assert saved["spec"]["locked_hash"] is None
+    assert main(["lock", str(p)]) == 0
+    capsys.readouterr()
+    assert main(["estimate", str(p), "--config", str(MOCK), "--json"]) == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["spec"]["locked_hash"] == s.load(p).meta["locked_hash"]
+    assert (tmp_path / "runs" / "estimates" / "shop-v1.json").is_file()
+
+
+def test_req008_spending_skipped_in_one_line_when_noetivus_missing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    e = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    assert "noetivus not found" in e.spending["skipped"]
+    md = est.to_markdown(e)
+    assert "Skipped: noetivus not found" in md
+
+
+def _fake_noetivus(tmp_path, report):
+    """An executable that records its arguments and prints a noetivus-like JSON report."""
+    script = tmp_path / "fake-noetivus"
+    log = tmp_path / "noetivus-args.json"
+    script.write_text(f"""#!{sys.executable}
+import json, sys
+open({str(log)!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")
+print(json.dumps({report!r}))
+""")
+    script.chmod(0o755)
+    return script, log
+
+
+def test_req008_spending_section_from_noetivus_with_upper_bounds(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    report = {"totals": {"messages": 500}, "costUsd": {"total": 100.0}, "recommendations": [
+        {"title": "Re-cache less after breaks", "confidence": "high", "evidence": "e1", "estimateUsd": 30.0},
+        {"title": "Subagents on Sonnet", "confidence": "medium", "evidence": "e2", "estimateUsd": 10.0},
+        {"title": "Smaller tool output", "confidence": "low", "evidence": "e3", "estimateUsd": 5.0},
+        {"title": "Fourth", "confidence": "low", "evidence": "e4", "estimateUsd": 1.0}]}
+    fake, log = _fake_noetivus(tmp_path, report)
+    p = _spec_file(tmp_path)
+    e = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path, noetivus_path=str(fake))
+    items = e.spending["items"]
+    assert [i["title"] for i in items] == ["Re-cache less after breaks", "Subagents on Sonnet", "Smaller tool output"]
+    assert items[0]["this_build_upper_bound_usd"] == pytest.approx(0.3 * e.total["usd_p50"], abs=0.01)
+    assert "upper bound" in est.to_markdown(e)
+    assert json.loads(log.read_text().splitlines()[0]) == ["--days", "30", "--json"]
+
+
+def test_req008_no_sessions_is_reported_as_skipped(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    fake, _ = _fake_noetivus(tmp_path, {"totals": {"messages": 0}, "costUsd": {"total": 0}, "recommendations": []})
+    p = _spec_file(tmp_path)
+    e = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path, noetivus_path=str(fake))
+    assert "no Claude Code sessions in the last 30 days" in e.spending["skipped"]
+
+
+def test_req008_noetivus_location_order(tmp_path, monkeypatch):
+    from spec_council import noetivus as noet
+
+    fake, _ = _fake_noetivus(tmp_path, {})
+    other = tmp_path / "other"
+    shutil.copy(fake, other)
+    monkeypatch.setenv("NOETIVUS_PATH", str(other))
+    assert noet.locate(str(fake)) == [str(fake)]
+    assert noet.locate(None) == [str(other)]
+    monkeypatch.delenv("NOETIVUS_PATH")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    shutil.copy(fake, bindir / "noetivus")
+    monkeypatch.setenv("PATH", f"{bindir}:/usr/bin:/bin")
+    assert noet.locate(None) == [str(bindir / "noetivus")]
+
+
+# -- REQ-009: lock records time and branch ----------------------------------------
+
+def test_req009_lock_records_time_zone_and_branch_outside_hash():
+    now = datetime(2026, 12, 14, 21, 5, 0, tzinfo=timezone.utc)
+    text, spec = s.lock(SPEC, now=now, branch="spec/shop")
+    assert spec.meta["locked_at_time"] == "2026-12-14T21:05:00+00:00"
+    assert spec.meta["branch"] == "spec/shop"
+    _, other = s.lock(SPEC, now=now, branch="main")
+    assert other.meta["locked_hash"] == spec.meta["locked_hash"]
+    assert not [f for f in s.lint(spec) if "changed after locking" in f.message]
+
+
+def test_req009_lock_outside_git_records_none(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    assert main(["lock", str(p)]) == 0
+    assert s.load(p).meta["branch"] == "none"
+
+
+# -- REQ-010..014: actual, calibration, agent ------------------------------------
+
+def _git_repo(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for cmd in (["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+        subprocess.run(["git", *cmd], cwd=repo, check=True)
+    (repo / "README.md").write_text("x\n")
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "init"], cwd=repo, check=True)
+    subprocess.run(["git", "switch", "-qc", "spec/shop"], cwd=repo, check=True)
+    return repo
+
+
+ACTUAL_REPORT = {"tokens": {"input": 30000, "cacheWrite": 500000, "cachedRead": 6000000, "output": 90000},
+                 "costUsd": {"total": 4.5}, "totals": {"sessions": 2, "partialSessions": 1, "messages": 120},
+                 "models": [{"model": "claude-opus-5-5", "costUsd": 4.5}], "pricing": {"asOf": "2026-12-08"},
+                 "sessions": []}
+
+
+def test_req010_actual_refuses_unlocked_spec(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    with pytest.raises(ValueError, match="locked spec"):
+        act.measure(s.load(p), p)
+
+
+def test_req010_actual_calls_noetivus_with_filters_and_compares(tmp_path, monkeypatch):
+    repo = _git_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    p = _spec_file(repo)
+    assert main(["lock", str(p)]) == 0
+    spec = s.load(p)
+    assert spec.meta["branch"] == "spec/shop"
+    assert main(["estimate", str(p), "--config", str(MOCK)]) == 0
+    fake, log = _fake_noetivus(tmp_path, ACTUAL_REPORT)
+    a = act.measure(s.load(p), p, noetivus_path=str(fake), project=repo)
+    args = json.loads(log.read_text().splitlines()[-1])
+    assert args[:4] == ["--since", spec.meta["locked_at_time"], "--branch", "spec/shop"]
+    assert args[args.index("--cwd") + 1] == str(repo.resolve())
+    assert args[-1] == "--json"
+    assert a.cost_usd == 4.5 and a.sessions == 2 and a.tokens["cachedRead"] == 6000000
+    assert a.ratio == pytest.approx(4.5 / a.estimate["total"]["usd_p50"])
+    md = act.to_markdown(a)
+    assert "actual / P50" in md and "1 session(s) also ran" in md
+
+
+def test_req010_branch_falls_back_to_spec_branch_when_locked_on_main(tmp_path):
+    _, spec = s.lock(SPEC, branch="main")
+    assert act.spec_branch(spec, "shop") == ("spec/shop", act.spec_branch(spec, "shop")[1])
+    assert "spec/shop" in act.spec_branch(spec, "shop")[1]
+    _, spec2 = s.lock(SPEC, branch="feature/x")
+    assert act.spec_branch(spec2, "shop") == ("feature/x", None)
+
+
+def _record(repo, p, fake, version_label):
+    a = act.measure(s.load(p), p, noetivus_path=str(fake), project=repo)
+    return act.calibrate(a, project=repo)
+
+
+def test_req011_calibration_threshold_replace_and_personal_table(tmp_path, monkeypatch, isolated_home):
+    repo = _git_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    p = _spec_file(repo)
+    fake, _ = _fake_noetivus(tmp_path, ACTUAL_REPORT)
+    messages = []
+    for i in range(5):
+        assert main(["lock", str(p)]) == 0
+        assert main(["estimate", str(p), "--config", str(MOCK)]) == 0
+        messages.append(_record(repo, p, fake, i))
+        if i == 0:
+            # Calibrating the same version again replaces it instead of counting twice.
+            again = _record(repo, p, fake, i)
+            assert "Replaced the earlier entry" in again and "1 build(s)" in again
+    assert "4 more needed" in messages[0]
+    assert "calibrated on 5 of your builds" in messages[-1]
+    hist = json.loads((isolated_home / "calibration-history.json").read_text())
+    assert len(hist["builds"]) == 5
+    assert set(hist["builds"][0]) == {"spec", "version", "project", "agent", "sizes", "tokens", "cost_usd", "model", "date"}
+    e = est.estimate(s.load(p), p, make_provider("mock", ""), project=repo)
+    assert e.calibration == "calibrated on 5 of your builds"
+    for r in e.rows:
+        assert all(r.tokens_p90[k] >= r.tokens_p50[k] for k in r.tokens_p50)
+
+
+def test_req011_personal_table_scales_by_median_ratio():
+    base = est.default_table()["agents"]["claude-code"]["sizes"]
+    builds = [{"sizes": {"M": 1}, "tokens": {k: base["M"]["p50"][k] * f for k in base["M"]["p50"]}, "model": "m"}
+              for f in (1, 2, 2, 2, 3)]
+    table = act.personal_table(builds, "claude-code")
+    m = table["agents"]["claude-code"]["sizes"]["M"]
+    assert m["p50"]["output"] == base["M"]["p50"]["output"] * 2
+    assert m["p90"]["output"] >= m["p50"]["output"]
+
+
+def test_req012_and_req013_skills_describe_branch_and_approval_stop():
+    implement = (ROOT / "skills" / "implement" / "SKILL.md").read_text()
+    assert "spec/<id>" in implement and "ask the user before switching" in implement
+    build = (ROOT / "skills" / "build" / "SKILL.md").read_text()
+    for step in ("draft", "lock", "estimate", "STOP and wait for approval", "/spec-council:check", "actual"):
+        assert step in build, step
+    assert "Never push" in build and "AI attribution" in build
+
+
+def test_req014_agent_field_and_unknown_agent(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    e = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    assert e.as_dict()["agent"] == "claude-code"
+    with pytest.raises(est.EstimateError, match="not reused for other agents"):
+        est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path, agent="codex")
+
+
+@pytest.mark.skipif(not os.environ.get("NOETIVUS_E2E") or not NODE,
+                    reason="set NOETIVUS_E2E=/path/to/noetivus to run against the real noetivus")
+def test_end_to_end_with_real_noetivus(tmp_path, monkeypatch):
+    """Real noetivus over a synthetic Claude Code transcript in this repo, on the spec branch."""
+    monkeypatch.setenv("SPEC_COUNCIL_NODE_BIN", NODE)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    repo = _git_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    p = _spec_file(repo)
+    assert main(["lock", str(p)]) == 0
+    assert main(["estimate", str(p), "--config", str(MOCK), "--noetivus", os.environ["NOETIVUS_E2E"]]) == 0
+    saved = json.loads((repo / "runs" / "estimates" / "shop-v1.json").read_text())
+    assert saved["prices"]["source"] == "noetivus built-in prices"
+    locked = datetime.fromisoformat(s.load(p).meta["locked_at_time"])
+    projects = tmp_path / "claude" / "projects" / "p"
+    projects.mkdir(parents=True)
+    usage = {"input_tokens": 1000, "cache_creation_input_tokens": 20000, "cache_read_input_tokens": 100000,
+             "output_tokens": 2000}
+    lines = []
+    for i, branch in enumerate(["spec/shop", "spec/shop", "main"]):
+        t = locked.astimezone(timezone.utc).replace(microsecond=0)
+        stamp = (t.timestamp() + 60 * (i + 1))
+        lines.append({"type": "assistant", "sessionId": "s1", "cwd": str(repo), "gitBranch": branch,
+                      "timestamp": datetime.fromtimestamp(stamp, timezone.utc).isoformat().replace("+00:00", "Z"),
+                      "message": {"id": f"m{i}", "model": "claude-opus-5-5", "content": [], "usage": usage}})
+    (projects / "s1.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    a = act.measure(s.load(p), p, noetivus_path=os.environ["NOETIVUS_E2E"], project=repo)
+    assert a.messages == 2 and a.sessions == 1 and a.partial_sessions == 1
+    assert a.tokens["cachedRead"] == 200000
+    assert a.cost_usd > 0 and a.estimate is not None

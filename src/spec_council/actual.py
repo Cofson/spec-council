@@ -1,0 +1,290 @@
+"""Actual cost of a build, and calibration (`spec-council actual`).
+
+The actual cost is what Claude Code spent in this repository (and its git
+worktrees) on the spec's branch, from the moment the spec was locked. noetivus
+reads that from Claude Code's local transcripts; nothing leaves the machine.
+
+`--calibrate` records the build in ~/.spec-council/calibration-history.json
+(only size classes and token and dollar totals). From five builds on, it writes
+a personal calibration table that `estimate` uses instead of the defaults.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import statistics
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from . import estimate as est
+from . import noetivus as noet
+from .pricing import BUCKETS
+from .spec import Spec
+
+MAIN_BRANCHES = {"main", "master", "none", "HEAD", ""}
+
+
+# -- git ----------------------------------------------------------------------
+
+def _git(args: list[str], cwd: Path) -> str | None:
+    try:
+        proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def current_branch(cwd: Path) -> str:
+    """The checked-out branch, or 'none' outside a git repository or on a detached HEAD."""
+    name = _git(["rev-parse", "--abbrev-ref", "HEAD"], cwd)
+    return name if name and name != "HEAD" else "none"
+
+
+def repo_folders(cwd: Path) -> list[Path]:
+    """The repository root plus every worktree of it."""
+    top = _git(["rev-parse", "--show-toplevel"], cwd)
+    if not top:
+        return [cwd.resolve()]
+    folders = [Path(top)]
+    listing = _git(["worktree", "list", "--porcelain"], cwd) or ""
+    for line in listing.splitlines():
+        if line.startswith("worktree "):
+            p = Path(line[len("worktree "):])
+            if p not in folders:
+                folders.append(p)
+    return folders
+
+
+def spec_branch(spec: Spec, spec_id: str) -> tuple[str, str | None]:
+    """Branch the build happened on, and a note when it was not the one recorded at lock time."""
+    recorded = spec.meta.get("branch", "")
+    if recorded and recorded not in MAIN_BRANCHES:
+        return recorded, None
+    fallback = f"spec/{spec_id}"
+    why = f"the spec was locked on '{recorded or 'an unknown branch'}', so the build branch {fallback} is used"
+    return fallback, why
+
+
+# -- actual -------------------------------------------------------------------
+
+@dataclass
+class Actual:
+    spec_id: str
+    version: int
+    branch: str
+    branch_note: str | None
+    since: str
+    until: str | None
+    folders: int
+    sessions: int
+    partial_sessions: int
+    messages: int
+    tokens: dict
+    cost_usd: float
+    models: list
+    estimate: dict | None
+    estimate_note: str | None
+    prices_as_of: str
+
+    @property
+    def ratio(self) -> float | None:
+        if not self.estimate:
+            return None
+        p50 = self.estimate["total"]["usd_p50"]
+        return self.cost_usd / p50 if p50 else None
+
+    def as_dict(self) -> dict:
+        return {"kind": "spec-council-actual", "schema_version": 1,
+                "spec": {"id": self.spec_id, "version": self.version}, "branch": self.branch,
+                "branch_note": self.branch_note, "window": {"since": self.since, "until": self.until},
+                "folders": self.folders, "sessions": self.sessions, "partial_sessions": self.partial_sessions,
+                "messages": self.messages, "tokens": self.tokens, "cost_usd": round(self.cost_usd, 4),
+                "models": self.models, "prices_as_of": self.prices_as_of,
+                "estimate": None if not self.estimate else {
+                    "usd_p50": self.estimate["total"]["usd_p50"], "usd_p90": self.estimate["total"]["usd_p90"],
+                    "calibration": self.estimate.get("calibration", {}).get("label")},
+                "estimate_note": self.estimate_note,
+                "ratio_to_p50": None if self.ratio is None else round(self.ratio, 3)}
+
+
+def measure(spec: Spec, spec_path: Path, *, until: str | None = None, branch: str | None = None,
+            noetivus_path: str | None = None, project: Path | None = None) -> Actual:
+    project = project or Path.cwd()
+    if spec.status != "locked":
+        raise ValueError("actual needs a locked spec: it measures the build from the moment of locking. "
+                         "Lock it with `spec-council lock`.")
+    since = spec.meta.get("locked_at_time")
+    if not since:
+        raise ValueError("This spec was locked before spec-council recorded lock times. "
+                         "Lock it again (`spec-council lock`) before building, then measure.")
+    spec_id = spec.meta.get("id") or spec_path.stem
+    if branch:
+        b, note = branch, None
+    else:
+        b, note = spec_branch(spec, spec_id)
+    folders = repo_folders(spec_path.resolve().parent)
+    cmd = noet.locate(noetivus_path)
+    args = ["--since", since, "--branch", b]
+    for f in folders:
+        args += ["--cwd", str(f)]
+    if until:
+        args += ["--until", until]
+    rep = noet.run_report(cmd, args)
+    if rep.get("empty"):
+        tokens, cost, sessions, partial, messages, models, as_of = ({k: 0 for k in BUCKETS}, 0.0, 0, 0, 0, [], "")
+    else:
+        tokens = {k: int((rep.get("tokens") or {}).get(k, 0)) for k in BUCKETS}
+        cost = float((rep.get("costUsd") or {}).get("total") or 0)
+        totals = rep.get("totals") or {}
+        sessions, partial, messages = totals.get("sessions", 0), totals.get("partialSessions", 0), totals.get("messages", 0)
+        models = [{"model": m.get("model"), "cost_usd": round(float(m.get("costUsd") or 0), 4)}
+                  for m in rep.get("models") or []]
+        as_of = (rep.get("pricing") or {}).get("asOf", "")
+    saved = est.load_saved(spec_id, spec.version, project)
+    est_note = None
+    if saved is None:
+        est_note = f"no saved estimate for {spec_id} v{spec.version} (run `spec-council estimate` on the locked spec)"
+    elif saved["spec"].get("locked_hash") != spec.meta.get("locked_hash"):
+        est_note = "the saved estimate was made on a different version of the requirements"
+    return Actual(spec_id, spec.version, b, note, since, until, len(folders), sessions, partial, messages,
+                  tokens, cost, models, saved, est_note, as_of)
+
+
+def save(a: Actual, project: Path | None = None) -> Path:
+    out = (project or Path.cwd()) / "runs" / "actuals" / f"{a.spec_id}-v{a.version}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(a.as_dict(), indent=2) + "\n", encoding="utf-8")
+    return out
+
+
+def to_markdown(a: Actual) -> str:
+    total_tokens = sum(a.tokens.values())
+    lines = [f"# Actual cost: {a.spec_id} v{a.version}", "",
+             f"Claude Code sessions in this repository ({a.folders} folder(s)) on branch `{a.branch}`, "
+             f"since {a.since}" + (f" until {a.until}" if a.until else "") + "."]
+    if a.branch_note:
+        lines.append(f"Note: {a.branch_note}.")
+    lines += ["", f"**{est.usd(a.cost_usd)}** at list price" + (f" (prices as of {a.prices_as_of})" if a.prices_as_of else "")
+              + f" · {a.sessions} session(s) · {a.messages} messages · {est.tok(total_tokens)} tokens", "",
+              "| Token type | Tokens |", "|---|---|"]
+    for k, label in (("cachedRead", "cache reads"), ("cacheWrite", "cache writes"), ("input", "uncached input"),
+                     ("output", "output")):
+        lines.append(f"| {label} | {a.tokens[k]:,} |")
+    lines.append("")
+    if a.estimate:
+        e = a.estimate["total"]
+        verdict = ""
+        if a.ratio is not None:
+            if a.cost_usd > e["usd_p90"]:
+                verdict = " Above the P90 estimate."
+            elif a.cost_usd < e["usd_p50"]:
+                verdict = " Below the likely (P50) estimate."
+            else:
+                verdict = " Between P50 and P90."
+        lines.append(f"Estimate: {est.usd(e['usd_p50'])} likely, up to {est.usd(e['usd_p90'])} · actual / P50 = "
+                     f"{a.ratio:.2f}.{verdict}" if a.ratio is not None else
+                     f"Estimate: {est.usd(e['usd_p50'])}–{est.usd(e['usd_p90'])}.")
+    if a.estimate_note:
+        lines.append(f"Estimate: {a.estimate_note}.")
+    if a.partial_sessions:
+        lines += ["", f"Warning: {a.partial_sessions} session(s) also ran before the lock, on another branch or in "
+                  "another folder. Only their matching messages are counted, but shared context means part of "
+                  "their cost may belong to other work."]
+    if not a.sessions:
+        lines += ["", "No matching sessions yet: build on the spec's branch in this repository, then run this again."]
+    return "\n".join(lines) + "\n"
+
+
+# -- calibration --------------------------------------------------------------
+
+def history_path() -> Path:
+    return est.home_dir() / "calibration-history.json"
+
+
+def _project_key(project: Path) -> str:
+    top = _git(["rev-parse", "--show-toplevel"], project) or str(project.resolve())
+    return hashlib.sha256(top.encode()).hexdigest()[:12]
+
+
+def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_AGENT) -> str:
+    """Record this build and rebuild the personal table when there are enough builds. Returns a message."""
+    project = project or Path.cwd()
+    if not a.estimate:
+        raise ValueError("Cannot calibrate without the saved estimate for this spec version: "
+                         "it holds the size classes. Run `spec-council estimate` on the locked spec first.")
+    if a.estimate.get("agent", agent) != agent:
+        raise ValueError(f"The saved estimate is for agent '{a.estimate.get('agent')}', not '{agent}'.")
+    if not a.sessions:
+        raise ValueError("No matching sessions, so there is nothing to calibrate with.")
+    sizes: dict[str, int] = {}
+    for r in a.estimate["requirements"]:
+        sizes[r["size"]] = sizes.get(r["size"], 0) + 1
+    dominant = max(a.models, key=lambda m: m["cost_usd"])["model"] if a.models else None
+    entry = {"spec": a.spec_id, "version": a.version, "project": _project_key(project), "agent": agent,
+             "sizes": sizes, "tokens": a.tokens, "cost_usd": round(a.cost_usd, 4), "model": dominant,
+             "date": datetime.now().astimezone().date().isoformat()}
+    path = history_path()
+    hist = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"kind": "spec-council-history", "builds": []}
+    builds = [b for b in hist["builds"]
+              if not (b["spec"] == entry["spec"] and b["version"] == entry["version"] and b["project"] == entry["project"])]
+    replaced = len(builds) != len(hist["builds"])
+    builds.append(entry)
+    hist["builds"] = builds
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(hist, indent=2) + "\n", encoding="utf-8")
+    mine = [b for b in builds if b.get("agent") == agent]
+    msg = ("Replaced the earlier entry for this spec version. " if replaced else "") + \
+        f"Calibration history: {len(mine)} build(s) for {agent}."
+    if len(mine) < est.MIN_PERSONAL_BUILDS:
+        need = est.MIN_PERSONAL_BUILDS - len(mine)
+        return msg + f" {need} more needed before estimates use your own figures; until then they stay on the defaults."
+    table = personal_table(mine, agent)
+    out = est.home_dir() / "calibration.json"
+    out.write_text(json.dumps(table, indent=2) + "\n", encoding="utf-8")
+    note = ""
+    if (project / ".spec-council" / "calibration.json").is_file():
+        note = " This project has its own .spec-council/calibration.json, which still takes precedence here."
+    return msg + f" Personal table written to {out}; estimates now say 'calibrated on {len(mine)} of your builds'." + note
+
+
+def personal_table(builds: list[dict], agent: str) -> dict:
+    """Default table scaled per token type by how your builds compared with it.
+
+    For each build, ratio = actual tokens / default P50 tokens for its size classes.
+    P50 is scaled by the median ratio, P90 by the 90th-percentile ratio (never
+    below the median), so the P50-P90 spread reflects how much your builds vary.
+    """
+    base = est.default_table()
+    sizes = base["agents"][agent]["sizes"] if agent in base["agents"] else base["agents"][est.DEFAULT_AGENT]["sizes"]
+    factors50, factors90 = {}, {}
+    for k in BUCKETS:
+        ratios = []
+        for b in builds:
+            expected = sum(sizes[s]["p50"].get(k, 0) * n for s, n in b["sizes"].items() if s in sizes)
+            if expected > 0:
+                ratios.append(b["tokens"].get(k, 0) / expected)
+        if not ratios:
+            factors50[k] = factors90[k] = 1.0
+            continue
+        ratios.sort()
+        med = statistics.median(ratios)
+        q90 = ratios[min(len(ratios) - 1, int(0.9 * len(ratios)))]
+        factors50[k], factors90[k] = med, max(q90, med)
+    models = [b["model"] for b in builds if b.get("model")]
+    model = max(set(models), key=models.count) if models else base["agents"][est.DEFAULT_AGENT]["model"]
+    new_sizes = {}
+    for s, entry in sizes.items():
+        new_sizes[s] = {"meaning": entry.get("meaning", ""),
+                        "p50": {k: int(entry["p50"].get(k, 0) * factors50[k]) for k in BUCKETS},
+                        "p90": {k: int(entry["p50"].get(k, 0) * factors90[k] * (entry["p90"].get(k, 0) / entry["p50"][k]
+                                       if entry["p50"].get(k) else 1)) for k in BUCKETS}}
+        for k in BUCKETS:  # P90 never below P50
+            new_sizes[s]["p90"][k] = max(new_sizes[s]["p90"][k], new_sizes[s]["p50"][k])
+    return {"kind": "spec-council-calibration", "schema_version": 1, "source": "personal",
+            "note": "Written by `spec-council actual --calibrate` from your own builds. Delete it to go back to the defaults.",
+            "agents": {agent: {"model": model, "builds": len(builds), "sizes": new_sizes,
+                               "factors": {"p50": factors50, "p90": factors90}}},
+            "overhead_default": base["overhead_default"]}

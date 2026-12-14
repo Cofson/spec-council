@@ -208,6 +208,18 @@ def load_council(config_path: Path | None, rounds: int | None = None) -> Council
     )
 
 
+def load_editor(config_path: Path | None) -> Provider:
+    """The editor model from the config (used by review, draft and estimate)."""
+    cfg, _ = read_config(config_path)
+    agents = cfg.get("agents", [])
+    ed = cfg.get("editor", {})
+    provider = ed.get("provider") or (agents[0]["provider"] if agents else "")
+    model = ed.get("model") or (agents[0].get("model", "") if agents else "")
+    if not provider:
+        raise ValueError("Config needs an [editor] or at least one [[agents]] entry.")
+    return make_provider(provider, model)
+
+
 def load_checkers(config_path: Path | None, mode: str | None = None):
     """Reviewers for `spec-council check`.
 
