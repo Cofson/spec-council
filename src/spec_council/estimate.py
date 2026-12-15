@@ -180,6 +180,8 @@ class Estimate:
     spending: dict
     usage: Usage = field(default_factory=Usage)
     created: str = ""
+    sizes_from: str | None = None
+    economy: dict = field(default_factory=dict)
 
     @property
     def total(self) -> dict:
@@ -205,6 +207,7 @@ class Estimate:
                 "reason": self.base.reason, "tokens_p50": self.base.tokens_p50, "tokens_p90": self.base.tokens_p90,
                 "usd_p50": round(self.base.usd_p50, 4), "usd_p90": round(self.base.usd_p90, 4)},
             "total": self.total, "overhead": self.overhead, "spending": self.spending,
+            "sizes_from": self.sizes_from, "economy": self.economy,
             "usage": self.usage.as_dict(),
         }
 
@@ -295,8 +298,45 @@ def spending(noetivus_cmd: list[str] | None, build_usd_p50: float, error: str | 
     return {"days": days, "period_cost_usd": round(total, 2), "items": items}
 
 
+SMALL_BELOW = 1.00  # USD, P50 total; override with [economy] small_below
+
+
+def reusable_sizes(spec_id: str, req_hash: str, agent: str, ids: list[str], project: Path) -> tuple[dict, str] | None:
+    """Size classes from a saved estimate of the same requirements (e.g. the draft before locking)."""
+    folder = project / "runs" / "estimates"
+    if not folder.is_dir():
+        return None
+    for path in sorted(folder.glob(f"{spec_id}-v*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("spec", {}).get("requirements_hash") != req_hash or data.get("agent") != agent:
+            continue
+        sizes = {r["id"]: {"size": r["size"], "reason": r.get("reason", "")} for r in data.get("requirements", [])}
+        if all(i in sizes for i in ids):
+            return {i: sizes[i] for i in ids}, path.name
+    return None
+
+
+def economy_advice(total_p50: float, overhead_: dict, small_below: float) -> dict:
+    """Whether the spec is small, and what skipping the review and a one-model check would save."""
+    small = total_p50 < small_below
+    review = float(overhead_["review"]["cost_usd"])
+    check = float(overhead_["check"]["cost_usd"])
+    single_check = round(check / 3 / 2, 4)  # one reviewer instead of three, on Sonnet instead of the default model
+    saving = round(review + check - single_check, 2)
+    out = {"small": small, "small_below": small_below,
+           "single_check_usd": single_check, "saving_usd": saving}
+    if small:
+        out["advice"] = (f"Small spec (P50 under ${small_below:.2f}): skip the review and run the check with "
+                         f"--mode auto (one reviewer). Saves about ${saving:.2f} of spec-council's own cost.")
+    return out
+
+
 def estimate(spec: Spec, spec_path: Path, provider: Provider, *, agent: str = DEFAULT_AGENT, model: str | None = None,
-             noetivus_path: str | None = None, project: Path | None = None) -> Estimate:
+             noetivus_path: str | None = None, project: Path | None = None, resize: bool = False,
+             small_below: float = SMALL_BELOW) -> Estimate:
     project = project or Path.cwd()
     table, source, table_path = load_table(project)
     agent_tab = agent_table(table, agent)
@@ -307,11 +347,19 @@ def estimate(spec: Spec, spec_path: Path, provider: Provider, *, agent: str = DE
         cmd, noet_error = None, str(e)
     prices = load_prices(cmd)
     prices.model_prices(model)  # fail early on an unknown model
-    sizes, used = classify(spec, provider, table, agent)
+    req_hash = requirements_hash(spec)
+    reused = None if resize else reusable_sizes(spec.meta.get("id") or spec_path.stem, req_hash, agent,
+                                                  [r.id for r in spec.requirements], project)
+    if reused:
+        sizes, sizes_from = reused
+        used = Usage()
+    else:
+        sizes, used = classify(spec, provider, table, agent)
+        sizes_from = None
     rows = build_rows(spec, sizes, agent_tab, prices, model)
     est = Estimate(
         spec_id=spec.meta.get("id") or spec_path.stem, title=spec.title, version=spec.version, status=spec.status,
-        requirements_hash=requirements_hash(spec),
+        requirements_hash=req_hash,
         locked_hash=spec.meta.get("locked_hash") if spec.status == "locked" else None,
         agent=agent, model=model, prices_as_of=prices.as_of, prices_source=prices.source,
         calibration=calibration_label(table, agent_tab), calibration_source=str(table_path),
@@ -319,6 +367,8 @@ def estimate(spec: Spec, spec_path: Path, provider: Provider, *, agent: str = DE
         spending={}, usage=used,
         created=datetime.now().astimezone().isoformat(timespec="seconds"),
     )
+    est.sizes_from = sizes_from
+    est.economy = economy_advice(est.total["usd_p50"], est.overhead, small_below)
     est.spending = spending(cmd, est.total["usd_p50"], noet_error)
     return est
 
@@ -361,6 +411,12 @@ def to_markdown(est: Estimate) -> str:
         f"Building with **{est.agent}** on **{est.model}** · prices as of {est.prices_as_of} ({est.prices_source})",
         f"_{est.calibration}._",
         "",
+    ]
+    if est.sizes_from:
+        lines += [f"Size classes reused from `{est.sizes_from}` (same requirements); no model call.", ""]
+    if est.economy.get("small"):
+        lines += [f"**{est.economy['advice']}**", ""]
+    lines += [
         f"**Total: {usd(t['usd_p50'])} likely (P50), up to {usd(t['usd_p90'])} (P90)** · "
         f"{tok(sum(t['tokens_p50'].values()))}–{tok(sum(t['tokens_p90'].values()))} tokens",
         "",

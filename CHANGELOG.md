@@ -2,7 +2,7 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
-## [0.8.0] - 2026-12-15
+## [0.10.0] - 2026-12-15
 
 Budget guard. Spec: `specs/budget-guard.md`.
 
@@ -16,6 +16,33 @@ Budget guard. Spec: `specs/budget-guard.md`.
 ### Changed
 - `actual` reports the budget: raises, warnings, stops and final spend. Calibration entries record `stopped` and `spec_finished`; a build stopped before it finished is not used for the personal table. (REQ-006)
 - `/spec-council:build` asks for the budget together with the approval of the estimate.
+
+## [0.9.0] - 2026-12-15
+
+Web dashboard, phase 1 (read-only). Spec: `specs/web-dashboard.md`.
+
+### Added
+- **`spec-council serve`**: a local web page on `127.0.0.1:8765` over the project's specs and spec-council's own files. GET only; no file writes or model calls; warns when `--host` is not a loopback address. (REQ-001)
+- **Specs view**: every spec with its stage (draft, locked, estimated, built), sizes, P50/P90, actual cost and actual ÷ P50; specs that cannot be read are listed with the error. (REQ-002)
+- **Spec detail**: requirements with size and cost, the session base, the economy advice, and the actual cost split into preparation, build, outside-repository and reviewer spend. (REQ-003)
+- **Calibration view**: recorded builds against the P50 the table in use now predicts, error per build, mean absolute error, and a chart. (REQ-004)
+- **Spending view**: noetivus over the last 7, 30 or 90 days, loaded on request: cost by token type and model, and recommendations; a missing noetivus is reported in the view. (REQ-005)
+- One self-contained HTML page (no outside requests, light and dark), over documented JSON endpoints. (REQ-006)
+
+## [0.8.0] - 2026-12-15
+
+Small-spec economy. Spec: `specs/small-spec-economy.md`.
+
+### Added
+- **`estimate` reuses size classes** from a saved estimate with the same requirements hash (for example the draft before locking): no model call, $0.00, and the report says where the classes came from. `--resize` forces a new call. (REQ-001)
+- **Small specs are flagged**: P50 under $1.00 (`[economy] small_below`) adds advice to skip the review and run the check in auto mode, with the expected saving, in the report and the JSON (`economy`). (REQ-002)
+- **`check --mode auto`**: one reviewer when the saved estimate for the spec's version marks it small, the full council otherwise or without an estimate; stderr and the report say which mode ran and why. (REQ-003)
+- The built-in default config has a `[check]` section using Claude Code's Sonnet, used only by single mode. (REQ-004)
+
+### Changed
+- `/spec-council:build` estimates the draft right after the open questions, skips the review for small specs unless asked, re-estimates for free after locking, and checks with `--mode auto`; `/spec-council:check` uses `--mode auto` by default. (REQ-005)
+
+Why: in the five measured builds, spec-council's own calls often cost more than the build (wc-like script: $0.14 build, ~$0.60 in spec-council calls; one review alone $1.09).
 
 ## [0.7.1] - 2026-12-15
 

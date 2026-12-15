@@ -245,6 +245,8 @@ The report also shows spec-council's own overhead (a review and a check, average
 
 **Where the numbers come from.** Prices: noetivus' built-in list prices when available, otherwise a bundled copy (the date is in every report). Actual cost: noetivus reads Claude Code's local transcripts; nothing leaves your machine. `lock` records the time (`locked_at_time`) and the git branch, which is why you switch to `spec/<id>` before locking. On Pro, Max, Team and Enterprise seats the dollar figures are API-equivalent usage, not a bill.
 
+**Small specs stay cheap.** For small jobs spec-council's own calls can cost more than the build (a wc-like script: $0.14 to build, about $0.60 in draft, review, estimate and check). So: the estimate after locking reuses the size classes of the draft's estimate when the requirements did not change (no model call, `--resize` to force one); a spec whose P50 is under $1.00 (`[economy] small_below`) is marked **small**, with the saving spelled out; `/spec-council:build` then skips the review unless you ask for it; and `check --mode auto` runs one reviewer on Sonnet for small specs and the full council otherwise.
+
 **Start Claude Code inside the repository.** `actual` counts the sessions whose working folder is the repository (or one of its worktrees). A session started elsewhere, for example in your home folder, and pointed at the project with `cd`, is not counted. `/spec-council:build` checks this first and stops if it is not the case. `actual` also shows what was spent since the lock outside the repository, and `--calibrate` refuses when that is more than the build itself (use `--force` if it was unrelated work).
 
 spec-council's own reviewer calls (`claude -p` for draft, review, estimate and check) run in `~/.spec-council/reviewer-runs/`, not in the project, so they do not inflate the build's actual cost; `actual` lists them separately.
@@ -271,6 +273,31 @@ spec-council guard uninstall
 - **If tracking fails** (a damaged budget file, a lost or malformed transcript), the guard says so and blocks tool calls instead of counting zero. `--set` repairs it.
 
 **Limits.** It guards against mistakes, not against an agent that deliberately works around it. Spend on other branches is not tracked. Claude Code writes transcripts with a short delay and may not write every model call to them; what is missing is not counted. A budget has no "close" command: the guard applies on the spec's branch until you uninstall it. Its files, and `guard uninstall`, stay off limits to the agent on other branches too. The hooks contain the path of this copy of spec-council, so run `guard install` again after updating the plugin.
+
+## Dashboard
+
+```bash
+spec-council serve            # http://127.0.0.1:8765/
+```
+
+With the plugin only (no pip install), run the plugin's launcher in a terminal in the project folder: `~/.claude/plugins/cache/cofson/spec-council/<version>/scripts/spec-council serve`.
+
+A local, read-only web page over the files spec-council already writes:
+
+- **Specs**: every `specs/*.md` with its stage (draft, locked, estimated, built), size classes, P50/P90, actual cost and actual ÷ P50. Click a spec for its requirements with sizes and costs, the session base, and the actual cost split into preparation and build, with outside-repository and reviewer spend.
+- **Calibration**: every build in `~/.spec-council/calibration-history.json` against what the table in use now predicts for its size classes, the error per build, the mean absolute error, and a chart.
+- **Spending**: runs noetivus when you open it (last 7, 30 or 90 days): cost by token type and by model, and noetivus's recommendations.
+
+It listens on `127.0.0.1` only (`--host` to change, with a warning), serves GET requests only, writes no files and calls no model. The page is one HTML file with no outside requests. Options: `--port`, `--project`, `--noetivus`.
+
+The page reads JSON endpoints that other tools can use too:
+
+| Endpoint | Returns |
+|---|---|
+| `/api/specs` | `{project, specs: [{id, file, title, status, version, requirements, lint_errors, stage, estimate, actual}]}`; a spec that cannot be read has `error` instead |
+| `/api/specs/<id>` | The spec with `requirements` (size, P50, P90), `estimate` (base, economy, calibration) and the saved `actual`; 404 if unknown |
+| `/api/calibration` | `{source, label, model, builds: [{spec, sizes, prep_usd, build_usd, actual_usd, predicted_p50, error}], mean_abs_error}` |
+| `/api/spending?days=N` | N = 7, 30 or 90: `{total_usd, buckets, models, recommendations}`, or `{error}` when noetivus is missing or fails |
 
 ## Use from Cursor, Codex and other MCP clients
 

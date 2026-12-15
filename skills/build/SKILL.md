@@ -31,7 +31,15 @@ Run these steps in order. Stop where it says stop.
    "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" lint <spec>
    ```
 
-3. **Review (optional).** Offer an adversarial review. Only if the user wants it, follow `/spec-council:review`, and apply only the changes they accept.
+3. **Size it.** Estimate the draft, so the user knows early whether this is a small job (this saves the size classes; the estimate after locking reuses them for free):
+
+   ```bash
+   "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" estimate <spec>
+   ```
+
+   Tell the user the likely cost (P50) and whether the report marks the spec **small**.
+
+   **Review.** For a small spec, skip the review and say so in one line ("small spec: review skipped to save about $X; say so if you want it anyway"); do it only if the user asks. For other specs, offer an adversarial review as before. Only if the user wants it, follow `/spec-council:review`, and apply only the changes they accept.
 
 4. **Branch.** Switch to the spec's branch now, before locking, so the lock records it and the cost is measured there: `spec/<id>` (the `id:` in the frontmatter). If `git status --porcelain` shows uncommitted work, ask before switching. Then `git switch spec/<id>` if it exists, else `git switch -c spec/<id>`.
 
@@ -41,7 +49,7 @@ Run these steps in order. Stop where it says stop.
    "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" lock <spec>
    ```
 
-6. **Estimate.**
+6. **Estimate.** (Size classes are reused from step 3 when the requirements did not change, so this costs nothing.)
 
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" estimate <spec>
@@ -70,7 +78,7 @@ Run these steps in order. Stop where it says stop.
 
 8. **Implement.** Follow `/spec-council:implement` on `spec/<id>`: one requirement at a time, IDs in commits, tests for the acceptance criteria. Never push, never open a pull request, never add AI attribution lines to commits.
 
-9. **Check.** Run `/spec-council:check` once, fix missing or partial items in one round, then show the result.
+9. **Check.** Run `/spec-council:check` once (it uses `--mode auto`: one cheaper reviewer for a small spec, the full council otherwise), fix missing or partial items in one round, then show the result.
 
 10. **Actual cost.**
 

@@ -166,6 +166,11 @@ provider = "claude-cli"
 
 [editor]
 provider = "claude-cli"
+
+# Used only by `check --mode single` (and `--mode auto` for small specs): one cheaper reviewer.
+[check]
+provider = "claude-cli"
+model = "sonnet"
 """
 
 CONFIG_NAMES = (".spec-council.toml", "spec-council.toml")
