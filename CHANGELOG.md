@@ -16,6 +16,9 @@ JSON contract for apps built on spec-council. Spec: `specs/json-contract.md`.
 - `estimate --json` and `actual --json` also include `tool_version` and `saved`.
 - The data behind the dashboard moved to `inventory.py`, so the JSON commands and the dashboard share it. The dashboard is marked as moving to the Noetivus app.
 
+### Fixed
+- File names from titles keep accented letters as their base letter (`praćenje` → `pracenje`, `đ` → `dj`) instead of dropping them (`pra-enje`).
+
 ## [0.10.0] - 2026-12-15
 
 Budget guard. Spec: `specs/budget-guard.md`.

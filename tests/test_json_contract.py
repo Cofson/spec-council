@@ -162,3 +162,12 @@ def test_req005_docs():
                 "spec-council-error", "exists", "draft_failed"):
         assert cmd in contract
     assert "docs/json-contract.md" in (ROOT / "README.md").read_text()
+
+
+def test_slugify_keeps_accented_letters():
+    from spec_council.spec import slugify
+    assert slugify("Aplikacija za praćenje treninga") == "aplikacija-za-pracenje-treninga"
+    assert slugify("Đački dnevnik: šta, čemu, žurka") == "djacki-dnevnik-sta-cemu-zurka"
+    assert slugify("Café Straße") == "cafe-strasse"
+    assert slugify("Купить") == "spec"  # no Latin letters: fall back as before
+    assert slugify("Plain ASCII title 2") == "plain-ascii-title-2"
