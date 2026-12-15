@@ -2,12 +2,12 @@
 id: budget-guard
 title: Budget guard - approved budget, live tracking, re-forecast and stop during a Claude Code build
 status: locked
-version: 1
+version: 2
 started_at_time: 2026-12-15T17:26:00+01:00
 locked_at: 2026-12-15
-locked_at_time: 2026-12-15T18:18:01+01:00
+locked_at_time: 2026-12-15T20:29:52+01:00
 branch: spec/budget-guard
-locked_hash: a5dd57ce019fd0ac
+locked_hash: 9f2ea7cbd21837d0
 ---
 
 # Budget guard: approved budget, live tracking, re-forecast and stop during a build
@@ -51,6 +51,7 @@ The guard protects against mistakes and simple bypasses. It is not a sandbox: an
 - REQ-004: The forecast is updated after each finished requirement.
   - A requirement counts as finished when a commit on the spec branch after the lock has the trailer `Spec-Finished:` with its ID (several IDs separated by commas). `/spec-council:implement` adds it to the commit that completes a requirement; merely naming an ID does not count.
   - Forecast = spend so far + the estimate of the unfinished requirements, scaled by the ratio of actual to estimated cost of the finished ones (no scaling until one is finished, or while their estimates add up to zero). Estimates are the P50 figures.
+  - The estimate's one-off session base is part of the comparison, because the spend includes that shared cost: until a requirement is finished it is added to the estimate still to come, and afterwards it is added to the estimated cost of the finished requirements in the ratio.
   - The actual cost of the finished requirements is all build spend up to the latest finishing commit. Spend since then is subtracted from the scaled estimate of the first unfinished requirement, with a floor of zero, so work in progress is not counted twice.
   - Without a saved estimate there is no forecast: it is shown as `n/a` and no over-budget note is given. Tracking, warnings and the stop still work.
   - When the forecast exceeds the budget, the agent gets a note naming the unfinished requirements and their estimated cost, and the user sees it in the status line. The note is given at most once per finished requirement or budget change.
@@ -100,4 +101,5 @@ Checked by tests on fixture transcripts and repositories.
 - The 80% warning is also shown as a `systemMessage`.
 - The hook writes the handoff, because the agent has no turn left once the loop is stopped.
 - `--raise` takes an increment, not a new total.
+- The forecast includes the session base of the estimate. Without it, a build exactly on estimate would be forecast far too high after its first requirement.
 - When tracking is unavailable, tool calls are blocked rather than letting the build run untracked.
