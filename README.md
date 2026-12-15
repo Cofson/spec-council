@@ -252,6 +252,31 @@ spec-council's own reviewer calls (`claude -p` for draft, review, estimate and c
 
 **Limits.** Size classes come from a model and can be wrong; check the "Why" column. Only Claude Code is calibrated so far: estimates and actuals carry an `agent` field, and other agents get an error instead of borrowed figures. Actual cost is per spec, not per requirement, and a session that also did other work on the same branch is counted (the report warns when sessions also ran outside the window or branch).
 
+## Dashboard
+
+```bash
+spec-council serve            # http://127.0.0.1:8765/
+```
+
+With the plugin only (no pip install), run the plugin's launcher in a terminal in the project folder: `~/.claude/plugins/cache/cofson/spec-council/<version>/scripts/spec-council serve`.
+
+A local, read-only web page over the files spec-council already writes:
+
+- **Specs**: every `specs/*.md` with its stage (draft, locked, estimated, built), size classes, P50/P90, actual cost and actual ÷ P50. Click a spec for its requirements with sizes and costs, the session base, and the actual cost split into preparation and build, with outside-repository and reviewer spend.
+- **Calibration**: every build in `~/.spec-council/calibration-history.json` against what the table in use now predicts for its size classes, the error per build, the mean absolute error, and a chart.
+- **Spending**: runs noetivus when you open it (last 7, 30 or 90 days): cost by token type and by model, and noetivus's recommendations.
+
+It listens on `127.0.0.1` only (`--host` to change, with a warning), serves GET requests only, writes no files and calls no model. The page is one HTML file with no outside requests. Options: `--port`, `--project`, `--noetivus`.
+
+The page reads JSON endpoints that other tools can use too:
+
+| Endpoint | Returns |
+|---|---|
+| `/api/specs` | `{project, specs: [{id, file, title, status, version, requirements, lint_errors, stage, estimate, actual}]}`; a spec that cannot be read has `error` instead |
+| `/api/specs/<id>` | The spec with `requirements` (size, P50, P90), `estimate` (base, economy, calibration) and the saved `actual`; 404 if unknown |
+| `/api/calibration` | `{source, label, model, builds: [{spec, sizes, prep_usd, build_usd, actual_usd, predicted_p50, error}], mean_abs_error}` |
+| `/api/spending?days=N` | N = 7, 30 or 90: `{total_usd, buckets, models, recommendations}`, or `{error}` when noetivus is missing or fails |
+
 ## Use from Cursor, Codex and other MCP clients
 
 `spec-council mcp` runs an MCP server over stdio, with the tools `spec_draft`, `spec_new`, `spec_lint`, `spec_lock`, `spec_check` and `spec_review`.
