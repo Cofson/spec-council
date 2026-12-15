@@ -494,13 +494,14 @@ def test_req011_calibration_threshold_replace_and_personal_table(tmp_path, monke
             again = _record(repo, p, fake, i)
             assert "Replaced the earlier entry" in again and "1 build(s)" in again
     assert "4 more needed" in messages[0]
-    assert "calibrated on 5 of your builds" in messages[-1]
+    # The SPEC fixture has no started_at_time, so none of these builds measured preparation.
+    assert "calibrated on 5 of your builds (5 without preparation, may run low)" in messages[-1]
     hist = json.loads((isolated_home / "calibration-history.json").read_text())
     assert len(hist["builds"]) == 5
     assert set(hist["builds"][0]) == {"spec", "version", "project", "agent", "sizes", "tokens",
-                                             "cost_usd", "prep_usd", "build_usd", "model", "date"}
+                                             "cost_usd", "prep_usd", "build_usd", "complete", "model", "date"}
     e = est.estimate(s.load(p), p, make_provider("mock", ""), project=repo)
-    assert e.calibration == "calibrated on 5 of your builds"
+    assert e.calibration == "calibrated on 5 of your builds (5 without preparation, may run low)"
     for r in e.rows:
         assert all(r.tokens_p90[k] >= r.tokens_p50[k] for k in r.tokens_p50)
 
@@ -573,10 +574,12 @@ def test_end_to_end_with_real_noetivus(tmp_path, monkeypatch):
 
 # -- estimate-model-v2 -----------------------------------------------------------
 
-REAL_BUILDS = [  # (sizes, measured build cost on claude-opus-5-5), December 2026
-    ({"S": 4, "XS": 1}, 0.54),          # CLI todo app
-    ({"M": 3, "S": 3, "XS": 2}, 0.72),  # weather CLI with Open-Meteo
-    ({"S": 6, "XS": 3}, 0.44),          # CSV export in Launch Risk Radar
+REAL_BUILDS = [  # (sizes, measured cost on claude-opus-5-5), December 2026, from the calibration history
+    ({"S": 4, "XS": 1}, 0.5373),          # CLI todo app (build only)
+    ({"S": 6, "XS": 3}, 0.4431),          # CSV export in Launch Risk Radar (build only)
+    ({"M": 5, "S": 3, "XS": 3}, 1.0199),  # JS/TS import following in code-council (preparation + build)
+    ({"S": 3, "M": 3, "XS": 2}, 0.7226),  # weather CLI with Open-Meteo (build only)
+    ({"S": 3, "XS": 5}, 0.4375),          # wc-like script (preparation + build)
 ]
 
 
@@ -599,7 +602,8 @@ def test_v2_req002_defaults_within_factor_two_of_real_builds(sizes, measured):
 def test_v2_req002_table_says_where_figures_come_from_and_p90_spread():
     table = est.default_table()
     note = table["note"]
-    assert "three real Claude Code builds" in note and "claude-opus-5-5" in note and "not yet represented" in note
+    assert "five real Claude Code builds" in note and "claude-opus-5-5" in note and "not yet represented" in note
+    assert "leave-one-out" in note
     tab = table["agents"]["claude-code"]
     for entry in [tab["base"], *tab["sizes"].values()]:
         for k, v in entry["p50"].items():
@@ -686,3 +690,52 @@ def test_v2_req004_req005_preparation_and_total(tmp_path, monkeypatch, isolated_
 def test_v2_req006_default_overhead_from_real_runs():
     o = est.default_table()["overhead_default"]
     assert o["review"]["cost_usd"] == 1.1 and o["check"]["cost_usd"] == 0.35
+
+
+# -- estimate-defaults-five-builds ----------------------------------------------
+
+@pytest.mark.parametrize("sizes,measured", REAL_BUILDS)
+def test_five_req001_defaults_within_25_percent(sizes, measured):
+    p50 = _p50_for(sizes)
+    assert abs(p50 / measured - 1) <= 0.25, (sizes, p50, measured)
+
+
+def test_five_req001_small_requirements_add_little_and_m_about_ten_cents():
+    from spec_council import pricing
+    tab = est.default_table()["agents"]["claude-code"]
+    cost = lambda e: pricing.bundled().cost(tab["model"], e["p50"])
+    assert cost(tab["sizes"]["XS"]) <= 0.01 and cost(tab["sizes"]["S"]) <= 0.015
+    assert 0.08 <= cost(tab["sizes"]["M"]) <= 0.12
+    assert 0.40 <= cost(tab["base"]) <= 0.52
+
+
+def test_five_req002_complete_flag():
+    assert act.is_complete({"prep_usd": 0.2}) and not act.is_complete({"prep_usd": None})
+    assert not act.is_complete({})  # entries from before 0.7.0
+    assert act.is_complete({"complete": True}) and not act.is_complete({"complete": False, "prep_usd": 0.1})
+
+
+def _entry(f, prep):
+    tab = est.default_table()["agents"]["claude-code"]
+    expected = {k: tab["base"]["p50"][k] + tab["sizes"]["M"]["p50"][k] for k in tab["base"]["p50"]}
+    e = {"sizes": {"M": 1}, "tokens": {k: int(v * f) for k, v in expected.items()}, "model": "m", "agent": "claude-code"}
+    if prep:
+        e["prep_usd"] = 0.2
+    return e
+
+
+def test_five_req003_mixed_history_uses_all_and_says_so():
+    builds = [_entry(1, True), _entry(1, True), _entry(0.5, False), _entry(0.5, False), _entry(0.5, False)]
+    table = act.personal_table(builds, "claude-code")
+    mine = table["agents"]["claude-code"]
+    assert mine["builds"] == 5 and mine["without_preparation"] == 3
+    assert est.calibration_label(table, mine) == "calibrated on 5 of your builds (3 without preparation, may run low)"
+
+
+def test_five_req003_enough_complete_entries_leave_the_rest_out():
+    builds = [_entry(2, True) for _ in range(5)] + [_entry(0.5, False) for _ in range(3)]
+    table = act.personal_table(builds, "claude-code")
+    mine = table["agents"]["claude-code"]
+    assert mine["builds"] == 5 and mine["without_preparation"] == 0
+    assert mine["factors"]["p50"]["output"] == pytest.approx(2, rel=0.01)  # only the complete builds
+    assert est.calibration_label(table, mine) == "calibrated on 5 of your builds"

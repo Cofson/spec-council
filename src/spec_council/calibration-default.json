@@ -2,7 +2,7 @@
   "kind": "spec-council-calibration",
   "schema_version": 2,
   "source": "default",
-  "note": "Default figures, derived from three real Claude Code builds on claude-opus-5-5 (December 2026): a CLI todo app (5 requirements, $0.54), a weather CLI with an outside API (8 requirements, $0.72) and a CSV export in an existing Node.js repository (9 requirements, $0.44). An estimate is a session base (setup, reading the code) plus an increment per requirement. Larger repositories and larger features are not yet represented, so L and XL are extrapolated. P90 is 2.5x P50. `spec-council actual <spec> --calibrate` replaces these with your own figures after five builds.",
+  "note": "Default figures, derived from five real Claude Code builds on claude-opus-5-5 (December 2026): a CLI todo app ($0.54), a CSV export in an existing Node.js repository ($0.44), JS/TS import following in an existing Python repository ($1.02), a weather CLI with an outside API ($0.72) and a wc-like script ($0.44). A leave-one-out comparison of four models chose a session base plus increments where XS and S add almost nothing and M adds about $0.10; the token mix of each entry is the average of the five builds. L, XL and larger repositories are not yet represented, so L and XL are extrapolated from M. P90 is 2.5x P50. `spec-council actual <spec> --calibrate` replaces these with your own figures after five builds.",
   "agents": {
     "claude-code": {
       "model": "claude-opus-5-5",
@@ -10,92 +10,92 @@
       "base": {
         "meaning": "One build session: setup, reading the relevant code, running tests, commits.",
         "p50": {
-          "input": 100,
-          "cacheWrite": 12000,
-          "cachedRead": 400000,
-          "output": 5000
+          "input": 26,
+          "cacheWrite": 27887,
+          "cachedRead": 475481,
+          "output": 11268
         },
         "p90": {
-          "input": 250,
-          "cacheWrite": 30000,
-          "cachedRead": 1000000,
-          "output": 12500
+          "input": 65,
+          "cacheWrite": 69717,
+          "cachedRead": 1188702,
+          "output": 28170
         }
       },
       "sizes": {
         "XS": {
           "meaning": "A one-place change: a constant, a flag, a message, a small fix.",
           "p50": {
-            "input": 10,
-            "cacheWrite": 1000,
-            "cachedRead": 30000,
-            "output": 600
+            "input": 0,
+            "cacheWrite": 303,
+            "cachedRead": 5168,
+            "output": 122
           },
           "p90": {
-            "input": 25,
-            "cacheWrite": 2500,
-            "cachedRead": 75000,
-            "output": 1500
+            "input": 0,
+            "cacheWrite": 757,
+            "cachedRead": 12920,
+            "output": 305
           }
         },
         "S": {
           "meaning": "One function or endpoint with its tests, in code the agent already knows.",
           "p50": {
-            "input": 20,
-            "cacheWrite": 2000,
-            "cachedRead": 60000,
-            "output": 1200
+            "input": 1,
+            "cacheWrite": 606,
+            "cachedRead": 10337,
+            "output": 245
           },
           "p90": {
-            "input": 50,
-            "cacheWrite": 5000,
-            "cachedRead": 150000,
-            "output": 3000
+            "input": 2,
+            "cacheWrite": 1515,
+            "cachedRead": 25842,
+            "output": 612
           }
         },
         "M": {
           "meaning": "Several files or one new module, with tests and some reading of existing code.",
           "p50": {
-            "input": 40,
-            "cacheWrite": 4000,
-            "cachedRead": 120000,
-            "output": 2500
+            "input": 6,
+            "cacheWrite": 6062,
+            "cachedRead": 103365,
+            "output": 2450
           },
           "p90": {
-            "input": 100,
-            "cacheWrite": 10000,
-            "cachedRead": 300000,
-            "output": 6250
+            "input": 15,
+            "cacheWrite": 15155,
+            "cachedRead": 258412,
+            "output": 6125
           }
         },
         "L": {
           "meaning": "A feature across layers (data, logic, interface) or an integration with an outside service.",
           "p50": {
-            "input": 100,
-            "cacheWrite": 10000,
-            "cachedRead": 300000,
-            "output": 6000
+            "input": 14,
+            "cacheWrite": 15156,
+            "cachedRead": 258414,
+            "output": 6124
           },
           "p90": {
-            "input": 250,
-            "cacheWrite": 25000,
-            "cachedRead": 750000,
-            "output": 15000
+            "input": 35,
+            "cacheWrite": 37890,
+            "cachedRead": 646035,
+            "output": 15310
           }
         },
         "XL": {
           "meaning": "A subsystem, a migration, or anything with many unknowns. Consider splitting it.",
           "p50": {
-            "input": 250,
-            "cacheWrite": 25000,
-            "cachedRead": 750000,
-            "output": 15000
+            "input": 35,
+            "cacheWrite": 37587,
+            "cachedRead": 640866,
+            "output": 15188
           },
           "p90": {
-            "input": 625,
-            "cacheWrite": 62500,
-            "cachedRead": 1875000,
-            "output": 37500
+            "input": 87,
+            "cacheWrite": 93967,
+            "cachedRead": 1602165,
+            "output": 37970
           }
         }
       }
