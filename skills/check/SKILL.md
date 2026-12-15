@@ -12,7 +12,7 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
    uncommitted work, including new files); on `main` itself, the uncommitted work.
 
    ```bash
-   "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" check <spec> --out runs/check.md --json runs/check.json
+   "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" check <spec> --mode auto --out runs/check.md --json runs/check.json
    ```
 
    Only if the user asks for something specific:
@@ -20,7 +20,7 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
    - `--worktree` to check only uncommitted changes,
    - `--diff <file>` for a saved diff file (a path, never diff text; `-` reads stdin).
 
-   It uses `.spec-council.toml` if present, otherwise three reviewers through the local Claude Code CLI, which vote per requirement. The first line on stderr says what was checked.
+   `--mode auto` uses one cheaper reviewer when the saved estimate marks the spec small, and the full council otherwise; use `--mode council` or `--mode single` only if the user asks. The council comes from `.spec-council.toml` if present, otherwise three reviewers through the local Claude Code CLI, which vote per requirement. The first line on stderr says what was checked.
    Reports go to `runs/`, which the check never counts as part of the change. If `runs/` is not in `.gitignore`, suggest adding it.
 3. Show the user the summary line and every requirement that is not covered, plus anything listed under "Changes the spec did not ask for".
 4. Treat the result as an assessment, not a verdict. Verify a "missing" by looking at the code before telling the user it is missing; reviewers only see the diff.

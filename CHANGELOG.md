@@ -2,6 +2,21 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.8.0] - 2026-12-15
+
+Small-spec economy. Spec: `specs/small-spec-economy.md`.
+
+### Added
+- **`estimate` reuses size classes** from a saved estimate with the same requirements hash (for example the draft before locking): no model call, $0.00, and the report says where the classes came from. `--resize` forces a new call. (REQ-001)
+- **Small specs are flagged**: P50 under $1.00 (`[economy] small_below`) adds advice to skip the review and run the check in auto mode, with the expected saving, in the report and the JSON (`economy`). (REQ-002)
+- **`check --mode auto`**: one reviewer when the saved estimate for the spec's version marks it small, the full council otherwise or without an estimate; stderr and the report say which mode ran and why. (REQ-003)
+- The built-in default config has a `[check]` section using Claude Code's Sonnet, used only by single mode. (REQ-004)
+
+### Changed
+- `/spec-council:build` estimates the draft right after the open questions, skips the review for small specs unless asked, re-estimates for free after locking, and checks with `--mode auto`; `/spec-council:check` uses `--mode auto` by default. (REQ-005)
+
+Why: in the five measured builds, spec-council's own calls often cost more than the build (wc-like script: $0.14 build, ~$0.60 in spec-council calls; one review alone $1.09).
+
 ## [0.7.1] - 2026-12-15
 
 Defaults from five builds. Spec: `specs/estimate-defaults-five-builds.md`.

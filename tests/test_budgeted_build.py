@@ -739,3 +739,102 @@ def test_five_req003_enough_complete_entries_leave_the_rest_out():
     assert mine["builds"] == 5 and mine["without_preparation"] == 0
     assert mine["factors"]["p50"]["output"] == pytest.approx(2, rel=0.01)  # only the complete builds
     assert est.calibration_label(table, mine) == "calibrated on 5 of your builds"
+
+
+# -- small-spec-economy ----------------------------------------------------------
+
+def test_economy_req001_locked_estimate_reuses_draft_sizes_without_model_call(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    assert main(["estimate", str(p), "--config", str(MOCK), "--json"]) == 0
+    draft = json.loads(capsys.readouterr().out)
+    assert draft["sizes_from"] is None and draft["usage"]["calls"] >= 1
+    assert main(["lock", str(p)]) == 0
+    capsys.readouterr()
+    assert main(["estimate", str(p), "--config", str(MOCK), "--json"]) == 0
+    locked = json.loads(capsys.readouterr().out)
+    assert locked["sizes_from"] == "shop-v0.json"
+    assert locked["usage"]["calls"] == 0
+    assert [r["size"] for r in locked["requirements"]] == [r["size"] for r in draft["requirements"]]
+    assert main(["estimate", str(p), "--config", str(MOCK), "--json", "--resize"]) == 0
+    assert json.loads(capsys.readouterr().out)["sizes_from"] is None
+
+
+def test_economy_req001_changed_requirements_are_sized_again(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    assert main(["estimate", str(p), "--config", str(MOCK)]) == 0
+    p.write_text(SPEC.replace("- REQ-001: List products.", "- REQ-001: List products, sorted by price."))
+    capsys.readouterr()
+    assert main(["estimate", str(p), "--config", str(MOCK), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["sizes_from"] is None
+
+
+def test_economy_req002_small_spec_flagged_with_advice(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    e = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    assert e.total["usd_p50"] < 1.0
+    assert e.economy["small"] is True and e.economy["saving_usd"] > 0
+    md = est.to_markdown(e)
+    assert "Small spec (P50 under $1.00)" in md and "--mode auto" in md
+    big = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path, small_below=0.10, resize=True)
+    assert big.economy["small"] is False and "Small spec" not in est.to_markdown(big)
+
+
+def test_economy_req002_threshold_from_config(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    cfg = tmp_path / "cfg.toml"
+    cfg.write_text(MOCK.read_text() + "\n[economy]\nsmall_below = 0.05\n")
+    assert main(["estimate", str(p), "--config", str(cfg), "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["economy"]["small"] is False and out["economy"]["small_below"] == 0.05
+
+
+def test_economy_req003_check_auto_mode(tmp_path, monkeypatch):
+    from spec_council.cli import _check_mode
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    spec = s.load(p)
+    assert _check_mode("auto", spec, p)[0] == "council"  # no saved estimate
+    assert main(["estimate", str(p), "--config", str(MOCK)]) == 0
+    mode, why = _check_mode("auto", spec, p)
+    assert mode == "single" and "small" in why
+    assert _check_mode("council", spec, p) == ("council", "")
+    saved = tmp_path / "runs" / "estimates" / "shop-v0.json"
+    data = json.loads(saved.read_text())
+    data["economy"]["small"] = False
+    saved.write_text(json.dumps(data))
+    assert _check_mode("auto", spec, p)[0] == "council"
+
+
+def test_economy_req003_check_report_says_which_mode(tmp_path, monkeypatch, capsys):
+    repo = _git_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    p = _spec_file(repo)
+    assert main(["estimate", str(p), "--config", str(MOCK)]) == 0
+    (repo / "app.py").write_text("print('shop')\n")
+    capsys.readouterr()
+    assert main(["check", str(p), "--config", str(MOCK), "--mode", "auto", "--worktree"]) == 0
+    out = capsys.readouterr()
+    assert "mode: single - auto: the estimate marks this spec small" in out.err
+    assert out.out.startswith("_Check mode: single (auto:")
+
+
+def test_economy_req004_default_single_checker_is_sonnet():
+    from spec_council.council import DEFAULT_CONFIG, load_checkers
+    import tomllib
+    cfg = tomllib.loads(DEFAULT_CONFIG)
+    assert cfg["check"] == {"provider": "claude-cli", "model": "sonnet"}
+    checkers = load_checkers(None, "single")
+    assert len(checkers) == 1 and checkers[0].provider.model == "sonnet"
+    assert len(load_checkers(None, "council")) == 3
+
+
+def test_economy_req005_skills_use_the_flow():
+    build = (ROOT / "skills" / "build" / "SKILL.md").read_text()
+    assert build.index("**Size it.**") < build.index("**Lock.**")
+    assert "small spec, skip the review" in build and "--mode auto" in build
+    check = (ROOT / "skills" / "check" / "SKILL.md").read_text()
+    assert "check <spec> --mode auto" in check

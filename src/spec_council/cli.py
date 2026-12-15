@@ -61,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
     estimate.add_argument("--noetivus", help="noetivus folder or script (else NOETIVUS_PATH, else `noetivus` on PATH)")
     estimate.add_argument("--out", type=Path, help="Also write the Markdown report here")
     estimate.add_argument("--json", action="store_true", help="Print JSON instead of Markdown")
+    estimate.add_argument("--resize", action="store_true",
+                          help="Ask the model for size classes again, even if a saved estimate has the same requirements")
 
     actual = sub.add_parser("actual", help="Actual Claude Code cost of building a locked spec (needs noetivus)")
     actual.add_argument("spec", type=Path)
@@ -95,7 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     src.add_argument("--worktree", action="store_true",
                      help="Check uncommitted changes, including new untracked files")
     src.add_argument("--diff", type=Path, help="Unified diff file, or '-' for stdin")
-    check.add_argument("--mode", choices=["council", "single"], help="All agents vote, or one model")
+    check.add_argument("--mode", choices=["council", "single", "auto"],
+                       help="All agents vote, one model, or auto: one model if the saved estimate marks the spec small")
     check.add_argument("--out", type=Path, help="Write the Markdown report here")
     check.add_argument("--json", type=Path, help="Write the JSON report here")
     check.add_argument("--fail-on", choices=sorted(FAIL_LEVELS), default="none",
@@ -200,8 +203,12 @@ def cmd_estimate(args) -> int:
     errors = [f for f in specfmt.lint(spec) if f.level == "error"]
     if errors:
         raise ValueError("Fix the spec first:\n" + "\n".join(str(e) for e in errors))
+    from .council import read_config
+
+    cfg, _ = read_config(args.config)
+    small_below = float((cfg.get("economy") or {}).get("small_below", est.SMALL_BELOW))
     result = est.estimate(spec, args.spec, load_editor(args.config), agent=args.agent, model=args.model,
-                          noetivus_path=args.noetivus)
+                          noetivus_path=args.noetivus, resize=args.resize, small_below=small_below)
     saved = est.save(result)
     md = est.to_markdown(result)
     if args.out:
@@ -295,9 +302,12 @@ def cmd_check(args) -> int:
             diff, source = args.diff.read_text(encoding="utf-8"), f"diff file {args.diff}"
     else:
         diff, messages, source = auto_diff(args.spec)
-    print(f"Checking {source} against {args.spec}", file=sys.stderr)
-    report = run_check(spec, diff, load_checkers(args.config, args.mode), messages, source)
+    mode, why = _check_mode(args.mode, spec, args.spec)
+    print(f"Checking {source} against {args.spec} (mode: {mode}{' - ' + why if why else ''})", file=sys.stderr)
+    report = run_check(spec, diff, load_checkers(args.config, mode), messages, source)
     md = to_markdown(report)
+    if why:
+        md = f"_Check mode: {mode} ({why})._\n\n" + md
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(md, encoding="utf-8")
@@ -309,6 +319,21 @@ def cmd_check(args) -> int:
     if fail and any(r.status in fail for r in report.results):
         return 3
     return 0
+
+
+def _check_mode(mode: str | None, spec, spec_path: Path) -> tuple[str | None, str]:
+    """Resolve --mode auto from the saved estimate of the spec's current version."""
+    if mode != "auto":
+        return mode, ""
+    from . import estimate as est
+
+    saved = est.load_saved(spec.meta.get("id") or spec_path.stem, spec.version)
+    if saved is None:
+        return "council", "auto: no saved estimate for this version, so the full council"
+    economy = saved.get("economy") or {}
+    if economy.get("small"):
+        return "single", f"auto: the estimate marks this spec small (P50 under ${economy.get('small_below', 1):.2f})"
+    return "council", "auto: the estimate does not mark this spec small"
 
 
 def cmd_benchmark(args) -> int:
