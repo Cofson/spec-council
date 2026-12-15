@@ -17,9 +17,11 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *) Bash(git sta
 4. Implement only what the requirements ask. Anything listed under Non-goals stays out, even if it seems useful; mention such ideas to the user instead.
 5. Reference requirement IDs where it helps a reviewer:
    - commit messages: `REQ-002: return 429 with Retry-After`
+   - the commit that **completes** a requirement also has the trailer `Spec-Finished: REQ-002` as its last paragraph (several IDs: separated by commas), for example `git commit -m "REQ-002: return 429" -m "Spec-Finished: REQ-002"`. The budget forecast counts finished requirements by this trailer, so add it only when the requirement is done
    - a short comment at the main place a requirement is implemented
    - test names or docstrings for the acceptance criteria
 6. Write tests for the acceptance criteria where the project has tests.
 7. When done, run `/spec-council:check` once. Fix what it reports as missing or partial in **one** round, then stop and show the user the result. Do not loop check → fix → check on your own; a "missing" that survives one fix usually needs the user's judgement (the spec may be wrong, or the reviewers may lack context).
 8. Make one commit per logical step, not a commit per small cleanup. Ask before committing if the user has not said to commit. Never push and never add AI attribution lines (such as `Co-Authored-By`) to commits.
-9. Suggest `/spec-council:actual` to see what the build cost against its estimate.
+9. If the budget guard adds a note, follow it: at 80%, finish and commit the current requirement before starting another. If it stops the build, do not look for a way around it; only the user can raise the budget, in their own terminal. After a stop, only plain `git status`, `git diff`, `git add` and `git commit -m` work, one command per call.
+10. Suggest `/spec-council:actual` to see what the build cost against its estimate.

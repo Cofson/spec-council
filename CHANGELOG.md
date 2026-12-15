@@ -2,6 +2,21 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.10.0] - 2026-12-15
+
+Budget guard. Spec: `specs/budget-guard.md`.
+
+### Added
+- **`spec-council budget <spec>`**: approve a budget for a locked spec (`--set <usd|p50|p90>`), raise it, or show spend, forecast and state. (REQ-001)
+- **`spec-council guard install`**: Claude Code hooks and a status line that track the build's spend live, subagents and parallel sessions included. An existing status line is kept, and `guard uninstall` restores it. (REQ-002, REQ-003)
+- **Forecast** after each finished requirement, recognised by the commit trailer `Spec-Finished: REQ-001`, which `/spec-council:implement` now adds. The estimate's session base is part of the comparison. (REQ-004)
+- **Clean stop** before the budget is exceeded, with a handoff in `runs/handoff/`; afterwards only plain `git status`, `diff`, `add` and `commit` work until the user raises the budget. (REQ-005)
+- **Tracking failures block instead of counting as zero**, and only the user can change the budget or remove the guard. (REQ-007, REQ-008)
+
+### Changed
+- `actual` reports the budget: raises, warnings, stops and final spend. Calibration entries record `stopped` and `spec_finished`; a build stopped before it finished is not used for the personal table. (REQ-006)
+- `/spec-council:build` asks for the budget together with the approval of the estimate.
+
 ## [0.9.0] - 2026-12-15
 
 Web dashboard, phase 1 (read-only). Spec: `specs/web-dashboard.md`.

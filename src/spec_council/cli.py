@@ -11,6 +11,8 @@
                                                   (uncommitted work, else the branch vs main)
     spec-council estimate specs/x.md              tokens and cost to build it, per requirement (P50/P90)
     spec-council actual specs/x.md                what the build really cost (needs noetivus)
+    spec-council budget specs/x.md --set 1.50     approve a budget for the build; without options, show it
+    spec-council guard install                    track the budget live in Claude Code and stop at the limit
 """
 
 from __future__ import annotations
@@ -75,6 +77,22 @@ def main(argv: list[str] | None = None) -> int:
     actual.add_argument("--force", action="store_true",
                         help="Calibrate even when more was spent outside the repository than inside it")
     actual.add_argument("--json", action="store_true", help="Print JSON instead of Markdown")
+
+    # No abbreviations: the guard recognises these options by name.
+    budget = sub.add_parser("budget", help="Show or set the approved budget of a build", allow_abbrev=False)
+    budget.add_argument("spec", type=Path)
+    change = budget.add_mutually_exclusive_group()
+    change.add_argument("--set", dest="set_to", metavar="USD", help="Approve this budget, or p50 / p90 from the estimate")
+    change.add_argument("--raise", dest="raise_by", metavar="USD", help="Increase the budget by this amount")
+
+    guard = sub.add_parser("guard", help="Claude Code hooks that track the budget and stop the build", allow_abbrev=False)
+    actions = guard.add_subparsers(dest="action", required=True)
+    actions.add_parser("install", help="Add the hooks and the status line to .claude/settings.local.json")
+    actions.add_parser("uninstall", help="Remove what install added")
+    hook = actions.add_parser("hook", help="(run by Claude Code)")
+    hook.add_argument("event")
+    line = actions.add_parser("statusline", help="(run by Claude Code)")
+    line.add_argument("--wrap", help="The status line it replaced, encoded by install")
 
     lint = sub.add_parser("lint", help="Check a spec's structure (IDs, criteria, non-goals)")
     lint.add_argument("spec", type=Path)
@@ -250,6 +268,48 @@ def cmd_actual(args) -> int:
     return 0
 
 
+def cmd_budget(args) -> int:
+    from . import budget as bud
+    from . import guard
+
+    spec = _load(args.spec)
+    try:
+        if args.set_to is not None or args.raise_by is not None:
+            if args.set_to is not None:
+                st, message = bud.set_budget(spec, args.spec, args.set_to)
+            else:
+                st, message = bud.raise_budget(spec, args.spec, args.raise_by)
+            print(message)
+            repo = bud.find_repo(args.spec.resolve().parent)
+            if not guard.installed(repo.top):
+                print("Warning: the budget guard is not installed here, so nothing tracks this budget or stops the "
+                      "build. Run `spec-council guard install`, then restart Claude Code.")
+        else:
+            repo, stem = bud.resolve(spec, args.spec)
+            st = bud.refresh(repo, stem)
+            if st is None:
+                print(f"{stem} has no budget. Set one with: spec-council budget {args.spec} --set <usd>")
+                return 0
+        print(bud.report(st))
+    except bud.Unavailable as e:
+        print(f"State: tracking unavailable: {e}.\nTo repair it, set the budget again: "
+              f"spec-council budget {args.spec} --set <usd>")
+        return 1
+    return 0
+
+
+def cmd_guard(args) -> int:
+    from . import guard
+
+    if args.action == "hook":
+        print(json.dumps(guard.hook_main(args.event, sys.stdin.read())))
+    elif args.action == "statusline":
+        print(guard.statusline(sys.stdin.read(), args.wrap))
+    else:
+        print(guard.install(Path.cwd()) if args.action == "install" else guard.uninstall(Path.cwd()))
+    return 0
+
+
 def _load(path: Path):
     if not path.exists():
         raise ValueError(f"Spec not found: {path}")
@@ -400,7 +460,7 @@ def cmd_mcp(args) -> int:
     return serve(args.root, args.config)
 
 
-COMMANDS = {"draft": cmd_draft, "estimate": cmd_estimate, "actual": cmd_actual, "mcp": cmd_mcp, "benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check, "serve": cmd_serve}
+COMMANDS = {"budget": cmd_budget, "guard": cmd_guard, "draft": cmd_draft, "estimate": cmd_estimate, "actual": cmd_actual, "mcp": cmd_mcp, "benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check, "serve": cmd_serve}
 
 
 if __name__ == "__main__":
