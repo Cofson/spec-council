@@ -534,11 +534,11 @@ def resolve(spec: Spec, spec_path: Path) -> tuple[Repo, str]:
     return repo, stem
 
 
-def _prices(noetivus_path: str | None) -> tuple[dict, str]:
+def _prices() -> tuple[dict, str]:
     from . import noetivus as noet
 
     with contextlib.suppress(noet.NoetivusError, ValueError, OSError):
-        raw = noet.prices(noet.locate(noetivus_path))
+        raw = noet.prices(noet.locate())
         need = ("input", "write5m", "write1h", "hit", "output")
         table = {m: p for m, p in raw["prices"].items() if all(isinstance(p.get(k), (int, float)) for k in need)}
         if table:
@@ -546,7 +546,7 @@ def _prices(noetivus_path: str | None) -> tuple[dict, str]:
     return pricing.BUNDLED_RAW, pricing.BUNDLED_AS_OF
 
 
-def set_budget(spec: Spec, spec_path: Path, amount: str, noetivus_path: str | None = None) -> tuple[Status, str]:
+def set_budget(spec: Spec, spec_path: Path, amount: str) -> tuple[Status, str]:
     """Approve a budget, or replace it. Also repairs tracking (REQ-007)."""
     from .actual import spec_branch
 
@@ -564,7 +564,7 @@ def set_budget(spec: Spec, spec_path: Path, amount: str, noetivus_path: str | No
             old = read_budget(repo, stem)
         except Unavailable:
             old = None
-        prices, as_of = _prices(noetivus_path)
+        prices, as_of = _prices()
         b = dict(old) if old else {
             "kind": "spec-council-budget", "schema_version": 1, "spec": {"id": stem.rsplit("-v", 1)[0], "version": spec.version},
             "set_at": now_iso(), "changes": [], "warnings": [], "warned": [], "stops": [],
@@ -593,7 +593,7 @@ def _change(repo: Repo, stem: str, b: dict, states: dict[Path, dict], usd: float
     before = b.get("budget_usd")
     b["budget_usd"] = round(usd, 6)
     st = status(repo, stem, b, states.values())
-    if st.amount < st.spend:
+    if action == "set" and st.amount < st.spend:
         raise BudgetError(f"{money(st.amount)} is below the spend so far ({money(st.spend)}). Nothing was changed.")
     b["changes"].append({"at": now_iso(), "action": action, "from": before, "to": b["budget_usd"]})
     b["warned"] = [lv for lv in b["warned"] if st.spend >= st.amount * lv / 100]  # re-arm the others

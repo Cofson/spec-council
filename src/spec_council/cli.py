@@ -82,7 +82,6 @@ def main(argv: list[str] | None = None) -> int:
     change = budget.add_mutually_exclusive_group()
     change.add_argument("--set", dest="set_to", metavar="USD", help="Approve this budget, or p50 / p90 from the estimate")
     change.add_argument("--raise", dest="raise_by", metavar="USD", help="Increase the budget by this amount")
-    budget.add_argument("--noetivus", help="noetivus folder or script, for prices")
 
     guard = sub.add_parser("guard", help="Claude Code hooks that track the budget and stop the build", allow_abbrev=False)
     actions = guard.add_subparsers(dest="action", required=True)
@@ -262,9 +261,9 @@ def cmd_budget(args) -> int:
 
     spec = _load(args.spec)
     try:
-        if args.set_to or args.raise_by:
-            if args.set_to:
-                st, message = bud.set_budget(spec, args.spec, args.set_to, args.noetivus)
+        if args.set_to is not None or args.raise_by is not None:
+            if args.set_to is not None:
+                st, message = bud.set_budget(spec, args.spec, args.set_to)
             else:
                 st, message = bud.raise_budget(spec, args.spec, args.raise_by)
             print(message)

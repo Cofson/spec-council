@@ -270,7 +270,7 @@ spec-council guard uninstall
 - **Only you change the budget.** The agent's first `--set` asks you to confirm the amount. Later changes, uninstalling, and edits to the guard's files are denied to the agent: run them in your own terminal.
 - **If tracking fails** (a damaged budget file, a lost or malformed transcript), the guard says so and blocks tool calls instead of counting zero. `--set` repairs it.
 
-**Limits.** It guards against mistakes, not against an agent that deliberately works around it. Spend on other branches is not tracked. Claude Code writes transcripts with a short delay and may not write every model call to them; what is missing is not counted. A budget has no "close" command: the guard applies on the spec's branch until you uninstall it. The hooks contain the path of this copy of spec-council, so run `guard install` again after updating the plugin.
+**Limits.** It guards against mistakes, not against an agent that deliberately works around it. Spend on other branches is not tracked. Claude Code writes transcripts with a short delay and may not write every model call to them; what is missing is not counted. A budget has no "close" command: the guard applies on the spec's branch until you uninstall it. Its files, and `guard uninstall`, stay off limits to the agent on other branches too. The hooks contain the path of this copy of spec-council, so run `guard install` again after updating the plugin.
 
 ## Use from Cursor, Codex and other MCP clients
 

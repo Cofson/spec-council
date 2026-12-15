@@ -246,34 +246,41 @@ def _deny(reason: str, end_loop: bool = False) -> dict:
 
 
 def pre_tool_use(repo: Repo, data: dict) -> dict:
-    stem = bud.active_stem(repo)
     tool, args = data.get("tool_name") or "", data.get("tool_input") or {}
     command = args.get("command") if isinstance(args.get("command"), str) else None
-    git_ok = tool == "Bash" and command is not None and allowed_git(command)
-    if command is not None and not git_ok:
-        verdict = _budget_command(repo, command, stem)
-        if verdict:
-            return verdict
-    if not git_ok and (reason := _touches_guard(repo, tool, args, command, stem)):
-        return _deny(reason)
-    if stem is None:
+    if tool == "Bash" and command is not None and allowed_git(command):
         return {}
+    stem = bud.active_stem(repo)
+    if stem and (reason := _blocked(repo, stem)):
+        return _deny(reason, end_loop=True)
+    if command is not None and (verdict := _budget_command(repo, command)):
+        return verdict
+    reason = _touches_guard(repo, tool, args, command, stem)
+    return _deny(reason) if reason else {}
+
+
+def _blocked(repo: Repo, stem: str) -> str | None:
+    """Why no work may go on: the build is stopped, or its spend cannot be tracked."""
+    allowed = "Only plain git status, diff, add and commit are allowed"
     with bud.locked(repo, stem):
         try:
             b = bud.read_budget(repo, stem)
             if b is None:
-                return {}
+                return None
             window = bud.Window(repo, b)
             _rescan_failed(bud.load_states(repo, stem, window), window)
         except Unavailable as e:
-            return {} if git_ok else _deny(
-                f"Budget tracking is unavailable: {e}. Only plain git status, diff, add and commit are allowed. The user "
-                f"can repair it with `{for_user()} budget <spec> --set <usd>` in their own terminal.", end_loop=True)
-    if bud.is_stopped(b) and not git_ok:
-        return _deny("The build is stopped at its budget. Only plain git status, diff, add and commit are allowed until "
-                     f"the user raises it with `{_user_command(stem, b, '--raise <usd>')}` in their own terminal. "
-                     f"Handoff: {_handoff_path(repo, stem)}", end_loop=True)
-    return {}
+            return (f"Budget tracking is unavailable: {e}. {allowed}. The user can repair it with "
+                    f"`{for_user()} budget <spec> --set <usd>` in their own terminal.")
+    if not bud.is_stopped(b):
+        return None
+    return (f"The build is stopped at its budget. {allowed} until the user raises it with "
+            f"`{_user_command(stem, b, '--raise <usd>')}` in their own terminal. Handoff: {_handoff_path(repo, stem)}")
+
+
+def _has_budget(repo: Repo) -> bool:
+    """Whether any build here has a budget, on whatever branch we are now."""
+    return repo.budgets.is_dir() and any(repo.budgets.glob("*-v*"))
 
 
 def simple_command(command: str) -> list[str] | None:
@@ -328,19 +335,20 @@ _CHANGE = re.compile(r"spec[-_]council\S*\s+(?:.*\s)?budget\b.*\s--(set|raise)\b
 _UNINSTALL = re.compile(r"spec[-_]council\S*\s+guard\s+uninstall\b")
 
 
-def _budget_command(repo: Repo, command: str, stem: str | None) -> dict | None:
+def _budget_command(repo: Repo, command: str) -> dict | None:
     """The agent may propose the first budget; every later change is the user's (REQ-008)."""
-    if stem and _UNINSTALL.search(command):
+    plain = re.sub(r"[\"'\\]", "", command)  # the shell drops quotes, so "--raise" is --raise
+    if _has_budget(repo) and _UNINSTALL.search(plain):
         return _deny("Only the user can uninstall the budget guard. Ask them to run the command in their own terminal.")
-    if not _CHANGE.search(command):
+    if not _CHANGE.search(plain):
         return None
     words = simple_command(command)
-    if words is None or "budget" not in words:
+    if not words or "budget" not in words or not re.fullmatch(r"spec-council|python[\d.]*", os.path.basename(words[0])):
         return _deny("Run the budget command on its own, as one plain command with a literal amount.")
     rest = words[words.index("budget") + 1:]
     amounts = [w.split("=", 1)[1] for w in rest if w.startswith("--set=")] + \
               [rest[i + 1] for i, w in enumerate(rest[:-1]) if w == "--set"]
-    specs = [w for i, w in enumerate(rest) if not w.startswith("-") and (i == 0 or rest[i - 1] not in ("--set", "--noetivus"))]
+    specs = [w for i, w in enumerate(rest) if not w.startswith("-") and (i == 0 or rest[i - 1] != "--set")]
     if any(w.startswith("--raise") for w in rest):
         return _deny("Only the user can raise the budget. Ask them to run the command in their own terminal.")
     if len(amounts) != 1 or len(specs) != 1:
@@ -360,32 +368,32 @@ def _budget_command(repo: Repo, command: str, stem: str | None) -> dict | None:
         return _deny(f"{target} already has a budget, and only the user can change it. "
                      "Ask them to run the command in their own terminal.")
     try:
-        usd = bud.parse_amount(amounts[0])
+        bud.parse_amount(amounts[0])
     except bud.BudgetError:
         return _deny("Give the amount in dollars, for example `--set 1.50`, so the user confirms the exact figure.")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
-                                   "permissionDecisionReason": f"Approve a budget of ${usd:g} for {target}?"}}
+                                   "permissionDecisionReason": f"Approve a budget of ${amounts[0]} for {target}?"}}
 
 
 def _touches_guard(repo: Repo, tool: str, args: dict, command: str | None, stem: str | None) -> str | None:
     """Why this call would change the guard's own files, or None."""
-    if not repo.budgets.is_dir():
+    if not _has_budget(repo):
         return None
     why = "The budget guard's files can only be changed by the user. Ask them to do it in their own terminal."
     if command is not None:
         text = re.sub(r"/(\./|/)+", "/", re.sub(r"[\"'\\]", "", command)).casefold()
-        names = ["runs/budgets"] + (["settings.local.json", f"budgets/{stem}", f"{stem}.json"] if stem else [])
+        names = ["runs/budgets", "settings.local.json"] + ([f"budgets/{stem}", f"{stem}.json"] if stem else [])
         # The saved estimate has the same file name as the budget; naming it is fine.
         text = text.replace(f"runs/estimates/{stem}.json", "")
         return why if any(n in text for n in names) else None
-    target = args.get("file_path") or args.get("notebook_path")
+    target = args.get("file_path") or args.get("notebook_path") or args.get("path")
     if tool in READ_ONLY_TOOLS or not isinstance(target, str):
         return None
     path = os.path.realpath(os.path.join(repo.top, os.path.expanduser(target))).casefold()
     if path.startswith(os.path.realpath(repo.budgets).casefold() + os.sep):
         return why
     settings = {os.path.realpath(f / ".claude" / "settings.local.json").casefold() for f in repo.folders}
-    return why if stem and path in settings else None
+    return why if path in settings else None
 
 
 # -- status line (REQ-003) -----------------------------------------------------------------------

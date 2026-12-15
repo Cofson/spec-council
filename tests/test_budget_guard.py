@@ -715,10 +715,11 @@ def test_req007_internal_error_blocks_the_call_but_not_the_others(build, monkeyp
 
 def test_req008_first_set_is_confirmed_with_its_amount(build):
     out = build.tool(command='"/plugins/x/scripts/spec-council" budget specs/shop.md --set 1.50')
-    assert decision(out) == "ask" and "$1.5 for shop-v1" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    assert decision(out) == "ask" and "$1.50 for shop-v1" in out["hookSpecificOutput"]["permissionDecisionReason"]
     for bad in ("spec-council budget specs/shop.md --set p90", "spec-council budget specs/shop.md --set $X",
                 "spec-council budget specs/shop.md --set 1 && ls", "spec-council budget specs/shop.md --raise 1",
-                "cd . && spec-council budget specs/shop.md --set=1"):
+                "cd . && spec-council budget specs/shop.md --set=1", "NOETIVUS_PATH=x spec-council budget specs/shop.md --set 1",
+                "spec-council budget specs/shop.md --noetivus x --set 1"):
         assert build.bash(bad) == "deny", bad
 
 
@@ -727,7 +728,9 @@ def test_req008_later_changes_and_guard_files_are_denied(build):
     for command in ("spec-council budget specs/shop.md --set 9", "spec-council budget specs/shop.md --raise=9",
                     "python3 -m spec_council budget specs/shop.md --raise 9", "spec-council guard uninstall",
                     "rm -rf runs/budgets", "rm runs//budgets/shop-v1.json", "echo {} > .claude/settings.local.json",
-                    "cd runs && rm budgets/shop-v1.json"):
+                    "cd runs && rm budgets/shop-v1.json",
+                    'spec-council budget specs/shop.md "--raise" 9', 'spec-council "budget" specs/shop.md --set 9',
+                    "spec-council guard 'uninstall'", "spec-council guard un\\install"):
         assert build.bash(command) == "deny", command
     (build.repo / "link").symlink_to(build.repo / "runs" / "budgets")
     for path in (build.file, "runs/budgets/shop-v1/x.json", "link/shop-v1.json", ".claude/settings.local.json"):
@@ -739,11 +742,32 @@ def test_req008_later_changes_and_guard_files_are_denied(build):
     assert decision(build.tool("Edit", file_path="src/a.py")) is None
 
 
-def test_req008_new_spec_version_can_be_proposed_after_a_stop(build):
+def test_req008_new_spec_version_needs_confirmation_and_is_blocked_by_a_stop(build):
     build.cli("--set", "1")
-    build.spend(0.95)
-    build.hook()
     text, _ = s.lock(build.spec.read_text(), branch="spec/shop")
     build.spec.write_text(text)
     assert build.bash("spec-council budget specs/shop.md --set 2") == "ask"
-    assert build.bash("ls") == "deny"
+    build.spend(0.95)
+    build.hook()
+    for command in ("spec-council budget specs/shop.md --set 2", "spec-council guard uninstall", "rm -r runs/budgets"):
+        out = build.tool(command=command)
+        assert decision(out) == "deny" and out["continue"] is False  # no turns spent on retries
+
+
+def test_req008_holds_on_other_branches(build):
+    build.cli("--set", "1")
+    build.git("switch", "-q", "main")
+    assert build.bash("spec-council guard uninstall") == "deny"
+    assert decision(build.tool("Write", file_path=".claude/settings.local.json")) == "deny"
+    assert build.bash("ls") is None
+
+
+def test_req001_raise_below_an_overshoot_is_recorded_and_stays_stopped(build, capsys):
+    build.cli("--set", "1")
+    build.spend(2)
+    build.hook()
+    capsys.readouterr()
+    assert build.cli("--raise", "0.5") == 0
+    assert "stays stopped: raise it by at least $2.51" in capsys.readouterr().out
+    assert build.data["budget_usd"] == 1.5
+    assert build.cli("--set", "") == 1
