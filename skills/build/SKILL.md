@@ -17,7 +17,7 @@ Run these steps in order. Stop where it says stop.
    - It prints an empty line: Claude Code was started in the root of a git repository. Continue.
    - It fails ("not a git repository") or prints a path: **stop**. Tell the user that the build's actual cost is measured on the Claude Code sessions started inside the repository, so this session would not be counted. Ask them to exit and start Claude Code from the project root (`cd <project> && claude`), then run `/spec-council:build` again. For a new project, they can create the folder and `git init` it first. Do not continue in this session, and do not work around it with `cd`.
 
-1. **Draft.** Turn the user's description into a spec:
+1. **Draft.** Turn the user's description into a spec (this also records when work on the spec started, which `actual` measures preparation from):
 
    ```bash
    "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" draft "<the user's description, in their words>"
