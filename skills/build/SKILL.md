@@ -51,6 +51,23 @@ Run these steps in order. Stop where it says stop.
 
 7. **STOP and wait for approval.** Ask the user whether to build at this cost. Do not write any code until they say yes. If they want to cut scope, edit the spec, lock again and estimate again.
 
+   In the same question, ask for the **budget**: the most this build may spend (default: the P90 figure). When they agree:
+
+   - If `.claude/settings.local.json` has no `spec-council ... guard hook` entries, offer to install the guard. It tracks the spend live, warns at 50% and 80%, and stops the build at the budget:
+
+     ```bash
+     "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" guard install
+     ```
+
+     If the hooks do not take effect in this session, ask the user to restart Claude Code in the project root and continue with `/spec-council:implement`. If they do not want the guard, say clearly that nothing will track or stop the build.
+   - Set the budget as a literal amount in dollars, as one plain command (the guard asks the user to confirm it; it refuses `p50` and `p90` from you):
+
+     ```bash
+     "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" budget <spec> --set <usd>
+     ```
+
+   Only the user can change the budget afterwards. If the build stops, or tracking becomes unavailable, show them the message and the command it names, and let them run it in their own terminal. Never try to get around the guard.
+
 8. **Implement.** Follow `/spec-council:implement` on `spec/<id>`: one requirement at a time, IDs in commits, tests for the acceptance criteria. Never push, never open a pull request, never add AI attribution lines to commits.
 
 9. **Check.** Run `/spec-council:check` once, fix missing or partial items in one round, then show the result.
@@ -61,7 +78,7 @@ Run these steps in order. Stop where it says stop.
     "${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" actual <spec>
     ```
 
-    Show the actual cost next to the estimate (and the ratio). Offer to add the build to their calibration history with `--calibrate`; run it only if they agree. If noetivus is not installed, say so and skip this step.
+    Show the actual cost next to the estimate (and the ratio) and the budget. Offer to add the build to their calibration history with `--calibrate`; run it only if they agree. If noetivus is not installed, say so and skip this step.
 
 ## Safety
 

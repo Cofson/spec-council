@@ -35,6 +35,7 @@ spec-council makes the spec the contract:
 | Lock | `spec-council lock specs/x.md` | Marks the spec locked, bumps the version, records a hash of the requirements |
 | Estimate | `spec-council estimate specs/x.md` | Tokens and cost to build it with Claude Code, per requirement, as P50/P90 ranges |
 | Check | `spec-council check specs/x.md` | Per-requirement status for the change, plus scope creep |
+| Budget | `spec-council budget specs/x.md --set 1.50` | Approves a budget; with `spec-council guard install`, the build is tracked live and stopped at it |
 | Actual | `spec-council actual specs/x.md` | What the build really cost, next to the estimate; `--calibrate` learns from it |
 | Benchmark | `spec-council benchmark` | Accuracy of `check` on cases with known answers |
 | MCP | `spec-council mcp` | The same tools for Cursor, Codex and other MCP clients |
@@ -249,6 +250,27 @@ The report also shows spec-council's own overhead (a review and a check, average
 spec-council's own reviewer calls (`claude -p` for draft, review, estimate and check) run in `~/.spec-council/reviewer-runs/`, not in the project, so they do not inflate the build's actual cost; `actual` lists them separately.
 
 **Limits.** Size classes come from a model and can be wrong; check the "Why" column. Only Claude Code is calibrated so far: estimates and actuals carry an `agent` field, and other agents get an error instead of borrowed figures. Actual cost is per spec, not per requirement, and a session that also did other work on the same branch is counted (the report warns when sessions also ran outside the window or branch).
+
+## Budget guard: stay within an approved budget
+
+No estimate made in advance is exact. The budget guard gives you control instead: you approve a budget, see the spend while Claude Code builds, and the build stops cleanly near the limit.
+
+```bash
+spec-council guard install                          # once per project; then restart Claude Code
+spec-council budget specs/x.md --set p90            # or an amount: --set 1.50
+spec-council budget specs/x.md                      # spend, forecast and state
+spec-council budget specs/x.md --raise 0.50         # add to the budget, also after a stop
+spec-council guard uninstall
+```
+
+- **Live tracking.** Hooks in `.claude/settings.local.json` read the session's transcript after every batch of tool calls and count the messages on the spec's branch since the lock, subagents and other sessions included, at the same prices as `actual`. The status line shows `budget $0.31 / $1.10 · forecast $0.74`, after your own status line if you have one.
+- **Warnings** at 50% and 80%. At 80% the agent is told to finish and commit the current requirement first.
+- **Forecast.** Spend so far plus the P50 estimate of the unfinished requirements, scaled by how the finished part (session base included) compared with its estimate. A requirement is finished when a commit has the trailer `Spec-Finished: REQ-001`. It needs a saved estimate.
+- **Stop.** At the budget minus the average of the last three model turns, the guard writes `runs/handoff/<id>-v<version>.md` (finished and unfinished requirements, uncommitted files, how to continue) and ends the loop. After that only plain `git status`, `git diff`, `git add` and `git commit` work until you raise the budget. Spend at the stop is at most the budget plus one model turn per running agent; turns you start afterwards are shown separately.
+- **Only you change the budget.** The agent's first `--set` asks you to confirm the amount. Later changes, uninstalling, and edits to the guard's files are denied to the agent: run them in your own terminal.
+- **If tracking fails** (a damaged budget file, a lost or malformed transcript), the guard says so and blocks tool calls instead of counting zero. `--set` repairs it.
+
+**Limits.** It guards against mistakes, not against an agent that deliberately works around it. Spend on other branches is not tracked. Claude Code writes transcripts with a short delay and may not write every model call to them; what is missing is not counted. A budget has no "close" command: the guard applies on the spec's branch until you uninstall it. The hooks contain the path of this copy of spec-council, so run `guard install` again after updating the plugin.
 
 ## Use from Cursor, Codex and other MCP clients
 
