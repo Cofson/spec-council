@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "spec-council"
-version = "0.8.0"
+version = "0.9.0"
 description = "Spec-first workflow for coding agents: draft, review, lock, estimate, check and cost specs with several LLM reviewers."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -22,7 +22,7 @@ spec-council = "spec_council.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-spec_council = ["calibration-default.json"]
+spec_council = ["calibration-default.json", "web/index.html"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
