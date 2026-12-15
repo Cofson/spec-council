@@ -155,8 +155,9 @@ def test_req004_every_requirement_once_with_ranges_and_total(tmp_path, monkeypat
     assert [r.size for r in e.rows] == ["S", "M", "L"]
     for r in e.rows:
         assert r.usd_p90 > r.usd_p50 > 0
-    assert e.total["usd_p50"] == pytest.approx(sum(r.usd_p50 for r in e.rows), abs=1e-3)
-    assert e.total["usd_p90"] == pytest.approx(sum(r.usd_p90 for r in e.rows), abs=1e-3)
+    assert e.base is not None
+    assert e.total["usd_p50"] == pytest.approx(e.base.usd_p50 + sum(r.usd_p50 for r in e.rows), abs=1e-3)
+    assert e.total["usd_p90"] == pytest.approx(e.base.usd_p90 + sum(r.usd_p90 for r in e.rows), abs=1e-3)
     md = est.to_markdown(e)
     assert "P50" in md and "P90" in md and e.model in md and e.prices_as_of in md
     assert "Cost of this estimate:" in md
@@ -176,23 +177,24 @@ def test_req005_project_table_is_used_and_editable(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     table = est.default_table()
     table["source"] = "team"
-    for size in table["agents"]["claude-code"]["sizes"].values():
+    agent = table["agents"]["claude-code"]
+    for entry in [agent["base"], *agent["sizes"].values()]:
         for q in ("p50", "p90"):
-            size[q] = {k: v * 2 for k, v in size[q].items()}
+            entry[q] = {k: v * 2 for k, v in entry[q].items()}
     (tmp_path / ".spec-council").mkdir()
     (tmp_path / ".spec-council" / "calibration.json").write_text(json.dumps(table))
     p = _spec_file(tmp_path)
     doubled = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
     (tmp_path / ".spec-council" / "calibration.json").unlink()
     base = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
-    assert doubled.total["usd_p50"] == pytest.approx(2 * base.total["usd_p50"], rel=1e-6)
+    assert doubled.total["usd_p50"] == pytest.approx(2 * base.total["usd_p50"], abs=1e-3)
     assert doubled.calibration == "custom table (team)"
 
 
 def test_req006_overhead_uses_past_runs_or_default(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     o = est.overhead(tmp_path / "runs", est.default_table())
-    assert "bundled default" in o["review"]["source"] and o["total_usd"] == pytest.approx(1.8)
+    assert "bundled default" in o["review"]["source"] and o["total_usd"] == pytest.approx(1.45)
     (tmp_path / "runs" / "r1").mkdir(parents=True)
     (tmp_path / "runs" / "r1" / "usage.json").write_text(json.dumps({"calls": 9, "cost_usd": 2.0}))
     (tmp_path / "runs" / "check.json").write_text(json.dumps(
@@ -350,7 +352,8 @@ def test_req010_actual_calls_noetivus_with_filters_and_compares(tmp_path, monkey
     assert a.cost_usd == 4.5 and a.sessions == 2 and a.tokens["cachedRead"] == 6000000
     assert a.ratio == pytest.approx(4.5 / a.estimate["total"]["usd_p50"])
     md = act.to_markdown(a)
-    assert "actual / P50" in md and "1 session(s) also ran" in md
+    assert "build / P50" in md and "1 session(s) also ran" in md
+    assert "Preparation not measured" in md
 
 
 def test_req010_branch_falls_back_to_spec_branch_when_locked_on_main(tmp_path):
@@ -494,7 +497,8 @@ def test_req011_calibration_threshold_replace_and_personal_table(tmp_path, monke
     assert "calibrated on 5 of your builds" in messages[-1]
     hist = json.loads((isolated_home / "calibration-history.json").read_text())
     assert len(hist["builds"]) == 5
-    assert set(hist["builds"][0]) == {"spec", "version", "project", "agent", "sizes", "tokens", "cost_usd", "model", "date"}
+    assert set(hist["builds"][0]) == {"spec", "version", "project", "agent", "sizes", "tokens",
+                                             "cost_usd", "prep_usd", "build_usd", "model", "date"}
     e = est.estimate(s.load(p), p, make_provider("mock", ""), project=repo)
     assert e.calibration == "calibrated on 5 of your builds"
     for r in e.rows:
@@ -502,13 +506,17 @@ def test_req011_calibration_threshold_replace_and_personal_table(tmp_path, monke
 
 
 def test_req011_personal_table_scales_by_median_ratio():
-    base = est.default_table()["agents"]["claude-code"]["sizes"]
-    builds = [{"sizes": {"M": 1}, "tokens": {k: base["M"]["p50"][k] * f for k in base["M"]["p50"]}, "model": "m"}
+    tab = est.default_table()["agents"]["claude-code"]
+    sizes, base = tab["sizes"], tab["base"]
+    expected = {k: base["p50"][k] + sizes["M"]["p50"][k] for k in base["p50"]}
+    builds = [{"sizes": {"M": 1}, "tokens": {k: v * f for k, v in expected.items()}, "model": "m"}
               for f in (1, 2, 2, 2, 3)]
     table = act.personal_table(builds, "claude-code")
-    m = table["agents"]["claude-code"]["sizes"]["M"]
-    assert m["p50"]["output"] == base["M"]["p50"]["output"] * 2
-    assert m["p90"]["output"] >= m["p50"]["output"]
+    mine = table["agents"]["claude-code"]
+    assert mine["sizes"]["M"]["p50"]["output"] == sizes["M"]["p50"]["output"] * 2
+    assert mine["base"]["p50"]["output"] == base["p50"]["output"] * 2  # base scaled by the same factor
+    assert mine["sizes"]["M"]["p90"]["output"] >= mine["sizes"]["M"]["p50"]["output"]
+    assert table["schema_version"] == 2
 
 
 def test_req012_and_req013_skills_describe_branch_and_approval_stop():
@@ -561,3 +569,120 @@ def test_end_to_end_with_real_noetivus(tmp_path, monkeypatch):
     assert a.messages == 2 and a.sessions == 1 and a.partial_sessions == 1
     assert a.tokens["cachedRead"] == 200000
     assert a.cost_usd > 0 and a.estimate is not None
+
+
+# -- estimate-model-v2 -----------------------------------------------------------
+
+REAL_BUILDS = [  # (sizes, measured build cost on claude-opus-5-5), December 2026
+    ({"S": 4, "XS": 1}, 0.54),          # CLI todo app
+    ({"M": 3, "S": 3, "XS": 2}, 0.72),  # weather CLI with Open-Meteo
+    ({"S": 6, "XS": 3}, 0.44),          # CSV export in Launch Risk Radar
+]
+
+
+def _p50_for(sizes):
+    from spec_council import pricing
+    tab = est.default_table()["agents"]["claude-code"]
+    prices = pricing.bundled()
+    total = prices.cost(tab["model"], tab["base"]["p50"])
+    for size, n in sizes.items():
+        total += n * prices.cost(tab["model"], tab["sizes"][size]["p50"])
+    return total
+
+
+@pytest.mark.parametrize("sizes,measured", REAL_BUILDS)
+def test_v2_req002_defaults_within_factor_two_of_real_builds(sizes, measured):
+    p50 = _p50_for(sizes)
+    assert measured / 2 <= p50 <= measured * 2, (sizes, p50, measured)
+
+
+def test_v2_req002_table_says_where_figures_come_from_and_p90_spread():
+    table = est.default_table()
+    note = table["note"]
+    assert "three real Claude Code builds" in note and "claude-opus-5-5" in note and "not yet represented" in note
+    tab = table["agents"]["claude-code"]
+    for entry in [tab["base"], *tab["sizes"].values()]:
+        for k, v in entry["p50"].items():
+            assert entry["p90"][k] >= 2.5 * v - 1
+
+
+def test_v2_req001_base_row_in_report_and_json_and_schema1_still_read(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = _spec_file(tmp_path)
+    e = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    md = est.to_markdown(e)
+    assert "| Base | Build session (once) |" in md
+    assert md.index("| Base |") < md.index("| REQ-001 |")
+    assert e.as_dict()["base"]["usd_p50"] > 0
+    old = est.default_table()
+    del old["agents"]["claude-code"]["base"]
+    old["schema_version"], old["source"] = 1, "old"
+    (tmp_path / ".spec-council").mkdir()
+    (tmp_path / ".spec-council" / "calibration.json").write_text(json.dumps(old))
+    e1 = est.estimate(s.load(p), p, make_provider("mock", ""), project=tmp_path)
+    assert e1.base is None
+    assert e1.total["usd_p50"] == pytest.approx(sum(r.usd_p50 for r in e1.rows), abs=1e-3)
+
+
+def test_v2_req003_draft_and_new_record_start_and_lock_keeps_it(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert main(["draft", "A counter. It resets daily.", "--config", str(MOCK)]) == 0
+    drafted = next((tmp_path / "specs").glob("*.md"))
+    started = s.load(drafted).meta["started_at_time"]
+    assert datetime.fromisoformat(started).tzinfo is not None  # ISO 8601 with zone
+    assert main(["lock", str(drafted)]) == 0
+    assert s.load(drafted).meta["started_at_time"] == started
+    assert main(["new", "Something else"]) == 0
+    assert "started_at_time" in s.load(tmp_path / "specs" / "something-else.md").meta
+    a = s.parse(SPEC)
+    b = s.parse(SPEC.replace("version: 0", "version: 0\nstarted_at_time: 2026-12-15T01:00:00+01:00"))
+    assert s.requirements_hash(a) == s.requirements_hash(b)  # not part of the hash
+
+
+def _prep_noetivus(tmp_path, prep, build, all_, reviewer):
+    """Fake noetivus: build (has --branch), reviewer (reviewer-runs folder), preparation (repo folder), all."""
+    script = tmp_path / "prep-noetivus"
+    log = tmp_path / "prep-args.json"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "a = sys.argv[1:]\n"
+        f"open({str(log)!r}, 'a').write(json.dumps(a) + '\\n')\n"
+        f"if '--branch' in a: print(json.dumps({build!r}))\n"
+        f"elif '--cwd' in a and 'reviewer-runs' in ' '.join(a): print(json.dumps({reviewer!r}))\n"
+        f"elif '--cwd' in a: print(json.dumps({prep!r}))\n"
+        f"else: print(json.dumps({all_!r}))\n")
+    script.chmod(0o755)
+    return script, log
+
+
+def test_v2_req004_req005_preparation_and_total(tmp_path, monkeypatch, isolated_home):
+    repo = _git_repo(tmp_path)
+    monkeypatch.chdir(repo)
+    started = "2026-12-15T04:10:00+01:00"
+    p = _spec_file(repo, SPEC.replace("version: 0", f"version: 0\nstarted_at_time: {started}"))
+    assert main(["lock", str(p)]) == 0
+    assert main(["estimate", str(p), "--config", str(MOCK)]) == 0
+    spec = s.load(p)
+    prep = {**_report(1, 0.20), "tokens": {"input": 10, "cacheWrite": 5000, "cachedRead": 200000, "output": 2000}}
+    fake, log = _prep_noetivus(tmp_path, prep, _report(1, 0.40), _report(3, 0.90), _report(1, 0.30))
+    a = act.measure(spec, p, noetivus_path=str(fake), project=repo)
+    calls = [json.loads(x) for x in log.read_text().splitlines()]
+    prep_call = next(c for c in calls if c[:2] == ["--since", started])
+    assert prep_call[prep_call.index("--until") + 1] == spec.meta["locked_at_time"]
+    assert "--branch" not in prep_call and "--cwd" in prep_call  # any branch, this repository
+    assert a.prep_usd == pytest.approx(0.20) and a.cost_usd == pytest.approx(0.40)
+    assert a.total_usd == pytest.approx(0.60)
+    assert a.ratio == pytest.approx(0.60 / a.estimate["total"]["usd_p50"])
+    md = act.to_markdown(a)
+    assert "Total $0.60" in md and "preparation $0.20" in md and "total / P50" in md
+    act.calibrate(a, project=repo)
+    entry = json.loads((isolated_home / "calibration-history.json").read_text())["builds"][-1]
+    assert entry["cost_usd"] == pytest.approx(0.60)
+    assert entry["prep_usd"] == pytest.approx(0.20) and entry["build_usd"] == pytest.approx(0.40)
+    assert entry["tokens"]["cachedRead"] == ACTUAL_REPORT["tokens"]["cachedRead"] + 200000
+
+
+def test_v2_req006_default_overhead_from_real_runs():
+    o = est.default_table()["overhead_default"]
+    assert o["review"]["cost_usd"] == 1.1 and o["check"]["cost_usd"] == 0.35

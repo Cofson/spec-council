@@ -100,6 +100,7 @@ def _section_bullets(body: str, names) -> list[str]:
 def draft(description: str, editor: Provider, title: str | None = None) -> DraftResult:
     if not description or not description.strip():
         raise ValueError("The description is empty.")
+    started = specfmt.now_iso()  # when work on the spec began: start of `actual`'s preparation window
     before = Usage() + editor.usage
     prompt = f"<description>\n{description.strip()}\n</description>"
     answer = _clean(editor.complete(DRAFT_SYSTEM, prompt))
@@ -119,7 +120,7 @@ def draft(description: str, editor: Provider, title: str | None = None) -> Draft
     if title:
         answer = re.sub(r"^#\s+.*$", f"# {title.strip()}", answer, count=1, flags=re.MULTILINE)
     meta = {"id": specfmt.slugify(final_title), "title": final_title.replace(":", " -"),
-            "status": "draft", "version": "0"}
+            "status": "draft", "version": "0", "started_at_time": started}
     return DraftResult(specfmt.render_frontmatter(meta) + answer, final_title, used, attempts)
 
 
