@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>spec-council</title>
 <link rel="icon" href="data:,">
+<meta name="sc-token" content="__SPEC_COUNCIL_TOKEN__">
 <style>
   :root {
     color-scheme: light dark;
@@ -72,6 +73,21 @@
   ul.recs { margin: 0; padding: 0; list-style: none; }
   ul.recs li { padding: 12px 16px; border-bottom: 1px solid var(--line); }
   ul.recs li:last-child { border-bottom: 0; }
+  textarea, input[type=text] { width: 100%; font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  textarea { min-height: 180px; resize: vertical; line-height: 1.5; }
+  textarea:focus, input[type=text]:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  label.field { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 16px 0 6px; }
+  .form { padding: 4px 16px 16px; }
+  .counter { font-size: 12px; color: var(--muted); text-align: right; margin-top: 4px; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -1px; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  pre.cmd { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; margin: 6px 0 0; }
+  ol.steps { margin: 0; padding: 12px 16px 12px 36px; }
+  ol.steps li { margin: 0 0 12px; }
   @media (max-width: 640px) { main { padding: 16px; } header { padding: 12px 16px; } .hide-sm { display: none; } }
 </style>
 </head>
@@ -81,6 +97,7 @@
   <span class="project" id="project"></span>
   <nav>
     <a href="#/specs" data-nav="specs">Specs</a>
+    <a href="#/new" data-nav="new">New spec</a>
     <a href="#/calibration" data-nav="calibration">Calibration</a>
     <a href="#/spending" data-nav="spending">Spending</a>
   </nav>
@@ -133,7 +150,7 @@ async function viewSpecs() {
           ${sp.actual && sp.actual.ratio_to_p50 != null ? sp.actual.ratio_to_p50.toFixed(2) + "×" : "—"}</td>
       </tr>`).join("");
   $main.innerHTML = `
-    <h2>Specs</h2><p class="sub">Every spec in <span class="mono">specs/</span>, with the saved estimate and actual cost of its current version.</p>
+    <div class="row" style="justify-content:space-between;margin-bottom:0"><h2>Specs</h2><a class="back" href="#/new">+ New spec</a></div><p class="sub">Every spec in <span class="mono">specs/</span>, with the saved estimate and actual cost of its current version.</p>
     <div class="tiles">
       <div class="tile"><div class="k">Specs</div><div class="v">${specs.length}</div></div>
       <div class="tile"><div class="k">Draft · locked</div><div class="v">${counts.draft} · ${counts.locked}</div></div>
@@ -186,6 +203,7 @@ async function viewSpec(id) {
       ${e && e.small ? '<span class="pill small">small</span>' : ""}</p>
     ${sp.lint.length ? `<div class="note">${sp.lint.map(esc).join("<br>")}</div>` : ""}
     ${e && e.economy && e.economy.small ? `<div class="note">${esc(e.economy.advice)}</div>` : ""}
+    ${sp.open_questions && sp.open_questions.length ? `<h3>Open questions</h3><div class="panel"><ul class="recs">${sp.open_questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul></div>` : ""}
     <h3>Estimate</h3>
     ${e ? `<p class="muted" style="margin:0 0 8px">${esc(e.model)} · ${esc(e.calibration)}${e.sizes_from ? ` · sizes reused from <span class="mono">${esc(e.sizes_from)}</span>` : ""}</p>` :
       `<p class="muted">No saved estimate for v${sp.version}. Run <span class="mono">/spec-council:estimate</span>.</p>`}
@@ -301,6 +319,97 @@ function wireSpending() {
   if (btn) btn.onclick = () => viewSpending(true).catch(fail);
 }
 
+// -- new spec --------------------------------------------------------------------
+const TOKEN = (document.querySelector('meta[name="sc-token"]') || {}).content || "";
+const MAX_DESC = 20000;
+let draftForm = {description: "", title: ""};
+let pollTimer = null;
+
+function nextSteps(file, openCount) {
+  const f = esc(file);
+  const first = openCount
+    ? `<b>Answer the open questions</b> by editing <span class="mono">${f}</span>, or in Claude Code: “answer the open questions in ${f} with me”.`
+    : `<b>Read it through</b> and edit <span class="mono">${f}</span> where it is not what you meant.`;
+  return `<ol class="steps">
+    <li>${first} Then check it: <pre class="cmd">spec-council lint ${f}</pre></li>
+    <li><b>See what it would cost</b> (one cheap model call; small specs can skip the review):<pre class="cmd">spec-council estimate ${f}</pre></li>
+    <li><b>Review</b> it with several models, if it is not small:<pre class="cmd">spec-council review ${f}</pre></li>
+    <li><b>Lock</b> it on its own branch, estimate again (free), then build with <span class="mono">/spec-council:implement</span> in Claude Code:
+      <pre class="cmd">git switch -c spec/${esc(file.replace(/^specs\//, "").replace(/\.md$/, ""))}\nspec-council lock ${f}</pre></li>
+  </ol>`;
+}
+
+function draftResult(j) {
+  if (j.state === "running") {
+    return `<div class="panel empty"><span class="spinner"></span>Drafting… ${Math.round(j.elapsed_s || 0)} s
+      <div class="muted" style="margin-top:6px">Usually 20–90 seconds. You can leave this tab; the spec is written when it finishes.</div></div>`;
+  }
+  if (j.state === "failed") {
+    return `<div class="panel" style="padding:12px 16px"><p class="error" style="margin:0">${esc(j.error)}</p>
+      ${(j.problems || []).length ? `<ul>${j.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
+      ${j.saved ? `<p class="muted">The last answer is in <span class="mono">${esc(j.saved)}</span>; nothing was written to specs/.</p>` : ""}
+      ${j.usage && j.usage.cost_usd != null ? `<p class="muted">Cost: ${usd(j.usage.cost_usd)}</p>` : ""}</div>`;
+  }
+  if (j.state !== "done") return "";
+  const reqs = j.requirements.map((r) => `<tr><td class="mono">${esc(r.id)}</td><td>${esc(r.text)}</td><td class="num muted">${r.criteria} ${r.criteria === 1 ? "criterion" : "criteria"}</td></tr>`).join("");
+  const qs = j.open_questions.length
+    ? `<div class="panel"><ul class="recs">${j.open_questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul></div>`
+    : `<div class="panel empty">None: the description left nothing open.</div>`;
+  return `
+    <div class="note">Created <a class="back" href="#/spec/${encodeURIComponent(j.id)}"><b>${esc(j.file)}</b></a> ·
+      ${j.requirements.length} requirements · ${j.open_questions.length} open question${j.open_questions.length === 1 ? "" : "s"} ·
+      cost ${j.usage && j.usage.cost_usd != null ? usd(j.usage.cost_usd) : "not reported"}${j.attempts > 1 ? " (needed one repair)" : ""}</div>
+    <h3>Requirements</h3><div class="panel"><table><tbody>${reqs}</tbody></table></div>
+    <h3>Open questions</h3>${qs}
+    <h3>Next steps</h3><div class="panel">${nextSteps(j.file, j.open_questions.length)}</div>`;
+}
+
+async function viewNew() {
+  clearTimeout(pollTimer);
+  const [cfg, job] = await Promise.all([api("/api/config"), api("/api/draft")]);
+  const on = cfg.drafts && TOKEN;
+  const ed = cfg.editor;
+  const who = ed ? `${esc(ed.provider)} · ${esc(ed.model)} <span class="muted">(${esc(ed.config)})</span>` : `<span class="error">${esc(cfg.editor_error)}</span>`;
+  const running = job.state === "running";
+  $main.innerHTML = `
+    <h2>New spec</h2>
+    <p class="sub">Describe what to build, in any language. spec-council writes a spec with numbered requirements,
+      acceptance criteria, non-goals and open questions to <span class="mono">specs/</span>, the same as <span class="mono">spec-council draft</span>.</p>
+    ${on ? "" : `<div class="note">Drafting is off: ${esc(cfg.drafts_off || "this page has no token; reload it.")}
+      Start the dashboard on this machine without <span class="mono">--no-drafts</span>: <span class="mono">spec-council serve</span></div>`}
+    <div class="panel form">
+      <label class="field" for="desc">What should it do?</label>
+      <textarea id="desc" maxlength="${MAX_DESC}" placeholder="Example: A command-line tool that counts words, lines and characters in files, like wc, with a --json option. Python, no dependencies."
+        ${on && !running ? "" : "disabled"}>${esc(draftForm.description)}</textarea>
+      <div class="counter" id="count"></div>
+      <label class="field" for="title">Title <span style="font-weight:400">(optional; the model picks one otherwise)</span></label>
+      <input type="text" id="title" maxlength="200" value="${esc(draftForm.title)}" ${on && !running ? "" : "disabled"}>
+      <div class="row" style="margin:16px 0 0">
+        <button class="primary" id="go" ${on && !running ? "" : "disabled"}>Draft spec</button>
+        <span class="muted">Drafts with ${who}. One model call, two if the first draft needs a repair; usually a few cents.</span>
+      </div>
+    </div>
+    <div id="result" style="margin-top:20px">${draftResult(job)}</div>`;
+  const desc = document.getElementById("desc"), title = document.getElementById("title"), count = document.getElementById("count");
+  const update = () => { draftForm.description = desc.value; draftForm.title = title.value; draftForm.started = draftForm.started && !!desc.value;
+    count.textContent = `${desc.value.length.toLocaleString()} / ${MAX_DESC.toLocaleString()}`; };
+  desc.oninput = update; title.oninput = update; update();
+  document.getElementById("go").onclick = async () => {
+    if (!desc.value.trim()) { desc.focus(); return; }
+    const r = await fetch("/api/draft", {method: "POST", headers: {"Content-Type": "application/json", "X-Spec-Council-Token": TOKEN},
+      body: JSON.stringify({description: desc.value, title: title.value})});
+    const data = await r.json().catch(() => ({error: r.statusText}));
+    if (!r.ok) { document.getElementById("result").innerHTML = `<p class="error">${esc(data.error)}</p>`; return; }
+    draftForm.started = true;
+    viewNew().catch(fail);
+  };
+  if (running) pollTimer = setTimeout(() => { if (location.hash === "#/new") viewNew().catch(fail); }, 2000);
+  else if (job.state === "done" && draftForm.description && draftForm.started) {
+    draftForm = {description: "", title: ""};  // drafted: clear the form for the next one
+    desc.value = ""; title.value = ""; update();
+  }
+}
+
 // -- routing ---------------------------------------------------------------------
 function route() {
   const h = location.hash || "#/specs";
@@ -310,6 +419,7 @@ function route() {
   if (h.startsWith("#/spec/")) p = viewSpec(decodeURIComponent(h.slice(7)));
   else if (h === "#/calibration") p = viewCalibration();
   else if (h === "#/spending") p = viewSpending(false);
+  else if (h === "#/new") p = viewNew();
   else p = viewSpecs();
   p.catch(fail);
 }

@@ -124,6 +124,20 @@ def draft(description: str, editor: Provider, title: str | None = None) -> Draft
     return DraftResult(specfmt.render_frontmatter(meta) + answer, final_title, used, attempts)
 
 
+def open_questions(text: str) -> list[str]:
+    """Top-level bullets under '## Open questions', without 'None.'."""
+    out, inside = [], False
+    for line in text.splitlines():
+        h = specfmt.HEADING_RE.match(line)
+        if h:
+            inside = "open question" in h.group(2).lower()
+            continue
+        b = specfmt.BULLET_RE.match(line)
+        if inside and b and b.group(1) == "" and b.group(2).strip().lower() not in ("none.", "none"):
+            out.append(b.group(2).strip())
+    return out
+
+
 class DraftError(ValueError):
     def __init__(self, found: list[str], answer: str, usage: Usage):
         super().__init__("The drafted spec still has problems after one repair:\n" + "\n".join(f"- {p}" for p in found))

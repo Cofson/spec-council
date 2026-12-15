@@ -1,15 +1,22 @@
-"""Local, read-only web dashboard: `spec-council serve`.
+"""Local web dashboard: `spec-council serve`.
 
 Shows the project's specs, saved estimates and actual costs, the calibration
 history and (on request) noetivus spending, from the files spec-council already
-writes. It only reads: GET requests only, no file writes, no model calls.
+writes. Everything is read-only except one thing: drafting a new spec from the
+New spec tab (POST /api/draft), which is allowed only on a loopback address,
+only with the per-server token the page carries, and never overwrites a file.
 """
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import json
+import secrets
 import statistics
+import threading
+import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -22,6 +29,10 @@ from . import spec as s
 
 DEFAULT_PORT = 8765
 SPENDING_DAYS = (7, 30, 90)
+MAX_BODY = 64 * 1024
+MAX_DESCRIPTION = 20_000
+MAX_TITLE = 200
+TOKEN_HEADER = "X-Spec-Council-Token"
 
 
 # -- data -----------------------------------------------------------------------
@@ -106,8 +117,11 @@ def spec_detail(project: Path, spec_id: str) -> dict | None:
             row = sized.get(r.id) or {}
             reqs.append({"id": r.id, "text": r.text, "size": row.get("size"), "reason": row.get("reason"),
                          "usd_p50": row.get("usd_p50"), "usd_p90": row.get("usd_p90")})
+        from .draft import open_questions
+
         return {"id": spec_id, "file": f"specs/{path.name}", "title": spec.title, "status": spec.status,
                 "version": spec.version, "meta": {k: v for k, v in spec.meta.items() if k != "title"},
+                "open_questions": open_questions(path.read_text(encoding="utf-8")),
                 "lint": [str(f) for f in s.lint(spec)], "stage": _stage(spec, e, a), "requirements": reqs,
                 "estimate": None if not e else {
                     **_estimate_summary(e), "base": e.get("base"), "economy": e.get("economy"),
@@ -186,6 +200,99 @@ def spending(days: int, noetivus_path: str | None = None) -> dict:
             "pricing": rep.get("pricing")}
 
 
+# -- drafting (the one write) ---------------------------------------------------
+
+def find_config(project: Path, explicit: Path | None = None) -> Path | None:
+    """The config `spec-council draft` would use when run in the project folder."""
+    from .council import CONFIG_NAMES
+
+    if explicit is not None:
+        return explicit
+    for name in CONFIG_NAMES:
+        if (project / name).is_file():
+            return project / name
+    return None
+
+
+def editor_info(config: Path | None) -> dict:
+    from .council import read_config
+
+    cfg, source = read_config(config)
+    agents = cfg.get("agents", [])
+    ed = cfg.get("editor", {})
+    return {"provider": ed.get("provider") or (agents[0]["provider"] if agents else ""),
+            "model": ed.get("model") or (agents[0].get("model", "") if agents else "") or "default",
+            "config": source}
+
+
+class DraftJobs:
+    """One background draft at a time; remembers the last one."""
+
+    def __init__(self, project: Path, config: Path | None):
+        self.project, self.config = project, config
+        self.lock = threading.Lock()
+        self.job: dict | None = None
+        self.thread: threading.Thread | None = None
+
+    def status(self) -> dict:
+        with self.lock:
+            if self.job is None:
+                return {"state": "idle"}
+            out = dict(self.job)
+        if out["state"] == "running":
+            out["elapsed_s"] = round(time.monotonic() - out.pop("_t0"), 1)
+        else:
+            out.pop("_t0", None)
+        return out
+
+    def start(self, description: str, title: str | None) -> dict:
+        with self.lock:
+            if self.job and self.job["state"] == "running":
+                raise RuntimeError("A draft is already running.")
+            self.job = {"state": "running", "started": datetime.now().astimezone().isoformat(timespec="seconds"),
+                        "title_requested": title, "_t0": time.monotonic()}
+        self.thread = threading.Thread(target=self._run, args=(description, title), daemon=True)
+        self.thread.start()
+        return self.status()
+
+    def _finish(self, **fields):
+        with self.lock:
+            self.job.update(fields)
+            self.job.pop("_t0", None)
+
+    def _run(self, description: str, title: str | None):
+        from .council import load_editor
+        from .draft import DraftError, draft, open_questions
+
+        try:
+            result = draft(description, load_editor(self.config), title=title)
+        except DraftError as e:
+            failed = self.project / "runs" / f"draft-failed-{datetime.now().strftime('%Y%m%d-%H%M%S')}.md"
+            failed.parent.mkdir(parents=True, exist_ok=True)
+            failed.write_text(e.answer, encoding="utf-8")
+            self._finish(state="failed", error="The drafted spec still had problems after one repair.",
+                         problems=e.found, saved=str(failed.relative_to(self.project)), usage=e.usage.as_dict())
+            return
+        except Exception as e:  # noqa: BLE001 - a provider error must reach the page
+            self._finish(state="failed", error=f"{type(e).__name__}: {e}", problems=[])
+            return
+        out = self.project / "specs" / f"{s.slugify(result.title)}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with out.open("x", encoding="utf-8") as fh:  # "x": never overwrite
+                fh.write(result.text)
+        except FileExistsError:
+            self._finish(state="failed", problems=[],
+                         error=f"specs/{out.name} already exists; nothing was overwritten. "
+                               "Give the new spec a different title.", usage=result.usage.as_dict())
+            return
+        spec = s.parse(result.text)
+        self._finish(state="done", file=f"specs/{out.name}", id=spec.meta.get("id") or out.stem,
+                     title=result.title, attempts=result.attempts, usage=result.usage.as_dict(),
+                     requirements=[{"id": r.id, "text": r.text, "criteria": len(r.criteria)} for r in spec.requirements],
+                     open_questions=open_questions(result.text))
+
+
 # -- server ---------------------------------------------------------------------
 
 def is_loopback(host: str) -> bool:
@@ -197,8 +304,11 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def make_handler(project: Path, noetivus_path: str | None = None):
-    page = resources.files("spec_council").joinpath("web/index.html").read_bytes()
+def make_handler(project: Path, noetivus_path: str | None = None, drafts: DraftJobs | None = None,
+                 token: str | None = None):
+    token = token or secrets.token_urlsafe(24)
+    page = resources.files("spec_council").joinpath("web/index.html").read_text(encoding="utf-8")
+    page = page.replace("__SPEC_COUNCIL_TOKEN__", token if drafts else "").encode("utf-8")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "spec-council"
@@ -220,6 +330,10 @@ def make_handler(project: Path, noetivus_path: str | None = None):
                         self._json(404, {"error": "No spec with that id."})
                     else:
                         self._json(200, detail)
+                elif route == "/api/config":
+                    self._json(200, self._config())
+                elif route == "/api/draft":
+                    self._json(200, drafts.status() if drafts else {"state": "disabled"})
                 elif route == "/api/calibration":
                     self._json(200, calibration(project))
                 elif route == "/api/spending":
@@ -234,16 +348,63 @@ def make_handler(project: Path, noetivus_path: str | None = None):
             except Exception as e:  # noqa: BLE001 - report instead of dropping the connection
                 self._json(500, {"error": f"{type(e).__name__}: {e}"})
 
+        def _config(self) -> dict:
+            out = {"project": str(project), "drafts": drafts is not None}
+            if drafts is None:
+                out["drafts_off"] = self.server.drafts_off_reason
+            try:
+                out["editor"] = editor_info(drafts.config if drafts else find_config(project))
+            except ValueError as e:
+                out["editor_error"] = str(e)
+            return out
+
+        def do_POST(self):  # noqa: N802
+            if urlsplit(self.path).path.rstrip("/") != "/api/draft":
+                return self._read_only()
+            if drafts is None:
+                return self._json(403, {"error": "Drafting is off: " + self.server.drafts_off_reason})
+            if not hmac.compare_digest(self.headers.get(TOKEN_HEADER, ""), token):
+                return self._json(403, {"error": "Missing or wrong dashboard token. Reload the page."})
+            origin = self.headers.get("Origin")
+            if origin and origin not in self.server.origins:
+                return self._json(403, {"error": f"Requests from {origin} are not allowed."})
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json(400, {"error": "Body must be JSON."})
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length <= 0 or length > MAX_BODY:
+                return self._json(400 if length <= 0 else 413, {"error": "Body missing or too large."})
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                return self._json(400, {"error": "Body must be JSON."})
+            if not isinstance(body, dict):
+                return self._json(400, {"error": "Expected a JSON object."})
+            description = str(body.get("description") or "").strip()
+            title = str(body.get("title") or "").strip() or None
+            if not description:
+                return self._json(400, {"error": "Describe what to build."})
+            if len(description) > MAX_DESCRIPTION:
+                return self._json(400, {"error": f"The description is longer than {MAX_DESCRIPTION:,} characters."})
+            if title and len(title) > MAX_TITLE:
+                return self._json(400, {"error": f"The title is longer than {MAX_TITLE} characters."})
+            try:
+                self._json(202, drafts.start(description, title))
+            except RuntimeError as e:
+                self._json(409, {"error": str(e)})
+
         def _read_only(self):
             self.send_response(405)
-            self.send_header("Allow", "GET")
-            body = json.dumps({"error": "This dashboard is read-only."}).encode()
+            self.send_header("Allow", "GET, POST" if urlsplit(self.path).path.rstrip("/") == "/api/draft" else "GET")
+            body = json.dumps({"error": "Not allowed: the only write is POST /api/draft."}).encode()
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
-        do_POST = do_PUT = do_PATCH = do_DELETE = _read_only  # noqa: N815
+        do_PUT = do_PATCH = do_DELETE = _read_only  # noqa: N815
 
         def _json(self, code: int, data: dict):
             self._send(code, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -261,5 +422,20 @@ def make_handler(project: Path, noetivus_path: str | None = None):
 
 
 def make_server(project: Path, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
-                noetivus_path: str | None = None) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), make_handler(project.resolve(), noetivus_path))
+                noetivus_path: str | None = None, *, allow_drafts: bool = True,
+                config: Path | None = None) -> ThreadingHTTPServer:
+    project = project.resolve()
+    drafts, reason = None, ""
+    if not is_loopback(host):
+        reason = f"the server listens on {host}, not only on this machine."
+    elif not allow_drafts:
+        reason = "the server was started with --no-drafts."
+    else:
+        drafts = DraftJobs(project, find_config(project, config))
+    server = ThreadingHTTPServer((host, port), make_handler(project, noetivus_path, drafts))
+    real_port = server.server_address[1]
+    names = {"127.0.0.1", "localhost", "[::1]"} if is_loopback(host) else {host}
+    server.origins = {f"http://{n}:{real_port}" for n in names}
+    server.drafts_off_reason = reason
+    server.drafts = drafts
+    return server

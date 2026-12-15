@@ -139,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--host", default="127.0.0.1", help="Address to listen on (default: 127.0.0.1, this machine only)")
     serve.add_argument("--port", type=int, default=8765, help="Port (default: 8765)")
     serve.add_argument("--project", type=Path, default=Path("."), help="Project folder (default: current folder)")
+    serve.add_argument("--no-drafts", action="store_true", help="Turn off drafting new specs from the page")
+    serve.add_argument("--config", type=Path, help=CONFIG_HELP + " (the [editor] drafts new specs)")
     serve.add_argument("--noetivus", help="noetivus folder or script, for the spending view (else NOETIVUS_PATH, else `noetivus` on PATH)")
 
     args = parser.parse_args(argv)
@@ -207,16 +209,9 @@ def cmd_draft(args) -> int:
 
 
 def _open_questions(text: str) -> list[str]:
-    out, inside = [], False
-    for line in text.splitlines():
-        h = specfmt.HEADING_RE.match(line)
-        if h:
-            inside = "open question" in h.group(2).lower()
-            continue
-        b = specfmt.BULLET_RE.match(line)
-        if inside and b and b.group(1) == "" and b.group(2).strip().lower() not in ("none.", "none"):
-            out.append(b.group(2).strip())
-    return out
+    from .draft import open_questions
+
+    return open_questions(text)
 
 
 def cmd_estimate(args) -> int:
@@ -439,12 +434,15 @@ def cmd_serve(args) -> int:
               "can read this project's specs and costs. Use the default 127.0.0.1 unless you mean that.",
               file=sys.stderr)
     try:
-        server = make_server(project, args.host, args.port, args.noetivus)
+        server = make_server(project, args.host, args.port, args.noetivus,
+                             allow_drafts=not args.no_drafts, config=args.config)
     except OSError as e:
         raise ValueError(f"cannot listen on {args.host}:{args.port}: {e.strerror or e}. Try another --port.") from e
     host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
     print(f"spec-council dashboard for {project}\n  http://{host}:{server.server_address[1]}/\n"
-          "Read-only. Press Ctrl+C to stop.", file=sys.stderr)
+          + ("Drafting new specs from the page is on (writes only to specs/, never overwrites). "
+             if server.drafts else "Read-only. ")
+          + "Press Ctrl+C to stop.", file=sys.stderr)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

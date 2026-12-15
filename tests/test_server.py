@@ -68,14 +68,21 @@ def test_req001_serves_page_and_is_read_only(running, project):
     before = sorted(p.relative_to(project) for p in project.rglob("*"))
     code, headers, body = get(running + "/")
     assert code == 200 and headers["Content-Type"].startswith("text/html")
-    for method in ("POST", "PUT", "DELETE", "PATCH"):
+    for method in ("PUT", "DELETE", "PATCH"):
         req = urllib.request.Request(running + "/api/specs", data=b"{}", method=method)
         try:
             urllib.request.urlopen(req, timeout=10)
             raise AssertionError("expected 405")
         except urllib.error.HTTPError as e:
             assert e.code == 405 and e.headers["Allow"] == "GET"
-    for path in ("/api/specs", "/api/specs/shop", "/api/calibration", "/api/spending?days=30"):
+    req = urllib.request.Request(running + "/api/specs", data=b"{}", method="POST")
+    try:
+        urllib.request.urlopen(req, timeout=10)
+        raise AssertionError("expected 405")
+    except urllib.error.HTTPError as e:
+        assert e.code == 405  # the only write is POST /api/draft
+    for path in ("/api/specs", "/api/specs/shop", "/api/calibration", "/api/spending?days=30",
+                 "/api/config", "/api/draft"):
         assert get(running + path)[0] == 200
     assert get(running + "/nope")[0] == 404
     assert sorted(p.relative_to(project) for p in project.rglob("*")) == before
@@ -99,6 +106,7 @@ def test_req001_cli_warns_for_non_loopback_and_reports_busy_port(project, capsys
 
     class Fake:
         server_address = ("0.0.0.0", 9999)
+        drafts = None
 
         def serve_forever(self):
             raise KeyboardInterrupt
