@@ -117,6 +117,12 @@ def main(argv: list[str] | None = None) -> int:
     mcp.add_argument("--config", type=Path, help=CONFIG_HELP)
     mcp.add_argument("--root", type=Path, help="Project folder the tools may use (default: current folder)")
 
+    serve = sub.add_parser("serve", help="Local read-only web dashboard: specs, estimates, actual costs, calibration")
+    serve.add_argument("--host", default="127.0.0.1", help="Address to listen on (default: 127.0.0.1, this machine only)")
+    serve.add_argument("--port", type=int, default=8765, help="Port (default: 8765)")
+    serve.add_argument("--project", type=Path, default=Path("."), help="Project folder (default: current folder)")
+    serve.add_argument("--noetivus", help="noetivus folder or script, for the spending view (else NOETIVUS_PATH, else `noetivus` on PATH)")
+
     args = parser.parse_args(argv)
     try:
         return COMMANDS[args.command](args)
@@ -362,13 +368,39 @@ def cmd_benchmark(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    from .server import is_loopback, make_server
+
+    project = args.project.resolve()
+    if not project.is_dir():
+        raise ValueError(f"{project} is not a folder")
+    if not is_loopback(args.host):
+        print(f"Warning: listening on {args.host}, so anyone who can reach this machine on port {args.port} "
+              "can read this project's specs and costs. Use the default 127.0.0.1 unless you mean that.",
+              file=sys.stderr)
+    try:
+        server = make_server(project, args.host, args.port, args.noetivus)
+    except OSError as e:
+        raise ValueError(f"cannot listen on {args.host}:{args.port}: {e.strerror or e}. Try another --port.") from e
+    host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
+    print(f"spec-council dashboard for {project}\n  http://{host}:{server.server_address[1]}/\n"
+          "Read-only. Press Ctrl+C to stop.", file=sys.stderr)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.", file=sys.stderr)
+    finally:
+        server.server_close()
+    return 0
+
+
 def cmd_mcp(args) -> int:
     from .mcp_server import serve
 
     return serve(args.root, args.config)
 
 
-COMMANDS = {"draft": cmd_draft, "estimate": cmd_estimate, "actual": cmd_actual, "mcp": cmd_mcp, "benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check}
+COMMANDS = {"draft": cmd_draft, "estimate": cmd_estimate, "actual": cmd_actual, "mcp": cmd_mcp, "benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check, "serve": cmd_serve}
 
 
 if __name__ == "__main__":

@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>spec-council</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fbfbfa; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e4e3df;
+    --accent: #2f5fd0; --accent-soft: #e8eefc; --good: #1f7a4d; --warn: #a15c00; --bad: #b3261e;
+    --s-predicted: #8aa4e6; --s-actual: #2f5fd0; --s-prep: #c9a227;
+    --b-input: #7a8899; --b-cacheWrite: #d1683b; --b-cachedRead: #4f8f6b; --b-output: #2f5fd0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --text: #ecebe7; --muted: #9a9993; --line: #33332f;
+      --accent: #8aa9ff; --accent-soft: #23293a; --good: #6cc495; --warn: #e0a54a; --bad: #f08a80;
+      --s-predicted: #5a6ea6; --s-actual: #8aa9ff; --s-prep: #d6b54a;
+      --b-input: #8e9aab; --b-cacheWrite: #e08355; --b-cachedRead: #6cb08a; --b-output: #8aa9ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  header { display: flex; align-items: baseline; gap: 24px; flex-wrap: wrap;
+           padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  header .project { color: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  nav { display: flex; gap: 4px; margin-left: auto; }
+  nav a { color: var(--muted); text-decoration: none; padding: 4px 10px; border-radius: 6px; }
+  nav a.on { color: var(--accent); background: var(--accent-soft); }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  h2 { font-size: 18px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h3 { font-size: 13px; margin: 28px 0 8px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .tile .k { color: var(--muted); font-size: 12px; }
+  .tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tbody tr.link { cursor: pointer; }
+  tbody tr.link:hover { background: var(--accent-soft); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .muted { color: var(--muted); }
+  .pill { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px;
+          border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .pill.built { color: var(--good); border-color: currentColor; }
+  .pill.estimated { color: var(--accent); border-color: currentColor; }
+  .pill.locked { color: var(--text); }
+  .pill.small { color: var(--good); border-color: currentColor; }
+  .pill.err { color: var(--bad); border-color: currentColor; }
+  .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .note { background: var(--accent-soft); border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+  .error { color: var(--bad); }
+  .back { color: var(--accent); text-decoration: none; font-size: 13px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  .chart { padding: 16px; }
+  svg text { fill: var(--muted); font-size: 11px; }
+  button, select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+                   border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
+  .empty { padding: 32px; text-align: center; color: var(--muted); }
+  ul.recs { margin: 0; padding: 0; list-style: none; }
+  ul.recs li { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  ul.recs li:last-child { border-bottom: 0; }
+  @media (max-width: 640px) { main { padding: 16px; } header { padding: 12px 16px; } .hide-sm { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>spec-council</h1>
+  <span class="project" id="project"></span>
+  <nav>
+    <a href="#/specs" data-nav="specs">Specs</a>
+    <a href="#/calibration" data-nav="calibration">Calibration</a>
+    <a href="#/spending" data-nav="spending">Spending</a>
+  </nav>
+</header>
+<main id="main"><div class="empty">Loading…</div></main>
+<script>
+"use strict";
+const $main = document.getElementById("main");
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const usd = (v) => v == null ? "—" : "$" + Number(v).toFixed(Math.abs(v) < 1 ? 3 : 2);
+const pct = (v) => v == null ? "—" : (v * 100).toFixed(0) + "%";
+const signedPct = (v) => v == null ? "—" : (v > 0 ? "+" : "") + (v * 100).toFixed(0) + "%";
+const SIZES = ["XS", "S", "M", "L", "XL"];
+const sizesText = (o) => !o ? "—" : SIZES.filter((k) => o[k]).map((k) => o[k] + k).join(" ") || "—";
+const errClass = (e) => e == null ? "muted" : Math.abs(e) <= 0.25 ? "good" : Math.abs(e) <= 0.5 ? "warn" : "bad";
+
+async function api(path) {
+  const r = await fetch(path, {cache: "no-store"});
+  const data = await r.json().catch(() => ({error: "Bad response from the server."}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+function fail(e) { $main.innerHTML = `<p class="error">${esc(e.message || e)}</p>`; }
+
+// -- specs list ------------------------------------------------------------------
+async function viewSpecs() {
+  const data = await api("/api/specs");
+  document.getElementById("project").textContent = data.project;
+  const specs = data.specs;
+  const counts = {draft: 0, locked: 0, estimated: 0, built: 0};
+  let spent = 0, built = 0;
+  for (const sp of specs) {
+    if (sp.stage) counts[sp.stage]++;
+    if (sp.actual && sp.actual.total_usd != null) { spent += sp.actual.total_usd; built++; }
+  }
+  const rows = specs.map((sp) => sp.error ? `
+      <tr><td class="mono">${esc(sp.file)}</td><td colspan="7"><span class="pill err">cannot read</span> ${esc(sp.error)}</td></tr>` : `
+      <tr class="link" data-id="${esc(sp.id)}">
+        <td><div>${esc(sp.title)}</div><div class="mono muted">${esc(sp.id)} · v${sp.version}</div></td>
+        <td><span class="pill ${esc(sp.stage)}">${esc(sp.stage)}</span>
+            ${sp.estimate && sp.estimate.small ? '<span class="pill small">small</span>' : ""}
+            ${sp.lint_errors ? `<span class="pill err">${sp.lint_errors} lint error${sp.lint_errors > 1 ? "s" : ""}</span>` : ""}</td>
+        <td class="num hide-sm">${sp.requirements}</td>
+        <td class="mono hide-sm">${esc(sizesText(sp.estimate && sp.estimate.sizes))}</td>
+        <td class="num">${usd(sp.estimate && sp.estimate.usd_p50)}</td>
+        <td class="num hide-sm">${usd(sp.estimate && sp.estimate.usd_p90)}</td>
+        <td class="num">${usd(sp.actual && sp.actual.total_usd)}</td>
+        <td class="num ${errClass(sp.actual && sp.actual.ratio_to_p50 != null ? sp.actual.ratio_to_p50 - 1 : null)}">
+          ${sp.actual && sp.actual.ratio_to_p50 != null ? sp.actual.ratio_to_p50.toFixed(2) + "×" : "—"}</td>
+      </tr>`).join("");
+  $main.innerHTML = `
+    <h2>Specs</h2><p class="sub">Every spec in <span class="mono">specs/</span>, with the saved estimate and actual cost of its current version.</p>
+    <div class="tiles">
+      <div class="tile"><div class="k">Specs</div><div class="v">${specs.length}</div></div>
+      <div class="tile"><div class="k">Draft · locked</div><div class="v">${counts.draft} · ${counts.locked}</div></div>
+      <div class="tile"><div class="k">Estimated · built</div><div class="v">${counts.estimated} · ${counts.built}</div></div>
+      <div class="tile"><div class="k">Spent on ${built} built spec${built === 1 ? "" : "s"}</div><div class="v">${usd(spent)}</div></div>
+    </div>
+    ${specs.length ? `<div class="panel"><table>
+      <thead><tr><th>Spec</th><th>Stage</th><th class="num hide-sm">Reqs</th><th class="hide-sm">Sizes</th>
+        <th class="num">P50</th><th class="num hide-sm">P90</th><th class="num">Actual</th><th class="num">Actual ÷ P50</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`
+      : `<div class="panel empty">No specs yet. Start one with <span class="mono">/spec-council:build</span> or <span class="mono">spec-council draft</span>.</div>`}`;
+  $main.querySelectorAll("tr.link").forEach((tr) => tr.addEventListener("click", () => { location.hash = "#/spec/" + encodeURIComponent(tr.dataset.id); }));
+}
+
+// -- spec detail -----------------------------------------------------------------
+async function viewSpec(id) {
+  const sp = await api("/api/specs/" + encodeURIComponent(id));
+  const e = sp.estimate, a = sp.actual;
+  const reqRows = sp.requirements.map((r) => `
+    <tr><td class="mono">${esc(r.id)}</td><td>${esc(r.text)}${r.reason ? `<div class="muted">${esc(r.reason)}</div>` : ""}</td>
+      <td>${r.size ? `<span class="pill">${esc(r.size)}</span>` : "—"}</td>
+      <td class="num">${usd(r.usd_p50)}</td><td class="num">${usd(r.usd_p90)}</td></tr>`).join("");
+  const base = e && e.base ? `<tr><td class="mono">BASE</td><td>Session base<div class="muted">${esc(e.base.reason)}</div></td><td></td>
+      <td class="num">${usd(e.base.usd_p50)}</td><td class="num">${usd(e.base.usd_p90)}</td></tr>` : "";
+  const total = e ? `<tr><td></td><td><b>Total</b></td><td></td><td class="num"><b>${usd(e.usd_p50)}</b></td><td class="num"><b>${usd(e.usd_p90)}</b></td></tr>` : "";
+  let actualHtml = `<div class="panel empty">No actual cost saved for v${sp.version}. After the build: <span class="mono">/spec-council:actual</span>.</div>`;
+  if (a) {
+    const prep = a.preparation;
+    actualHtml = `
+      <div class="tiles">
+        <div class="tile"><div class="k">Total</div><div class="v">${usd(a.total_usd)}</div></div>
+        <div class="tile"><div class="k">Preparation</div><div class="v">${prep ? usd(prep.cost_usd) : "—"}</div></div>
+        <div class="tile"><div class="k">Build</div><div class="v">${usd(a.cost_usd)}</div></div>
+        <div class="tile"><div class="k">Actual ÷ P50</div><div class="v ${errClass(a.ratio_to_p50 != null ? a.ratio_to_p50 - 1 : null)}">${a.ratio_to_p50 != null ? a.ratio_to_p50.toFixed(2) + "×" : "—"}</div></div>
+      </div>
+      <div class="panel"><table><tbody>
+        <tr><th>Branch</th><td class="mono">${esc(a.branch)}${a.branch_note ? ` <span class="muted">(${esc(a.branch_note)})</span>` : ""}</td></tr>
+        <tr><th>Build window</th><td class="mono">${esc(a.window && a.window.since)} → ${esc(a.window && a.window.until)} <span class="muted">${esc(a.window && a.window.until_source)}</span></td></tr>
+        ${prep ? `<tr><th>Preparation from</th><td class="mono">${esc(prep.since)} · ${prep.sessions} session(s)</td></tr>` : ""}
+        <tr><th>Sessions</th><td>${a.sessions} (${a.partial_sessions} partial) · ${a.messages} messages</td></tr>
+        <tr><th>Models</th><td>${(a.models || []).map((m) => `${esc(m.model)} ${usd(m.cost_usd)}`).join(" · ") || "—"}</td></tr>
+        <tr><th>Outside this repository</th><td>${usd(a.outside && a.outside.cost_usd)} <span class="muted">(${a.outside ? a.outside.sessions : 0} sessions, not counted)</span></td></tr>
+        <tr><th>spec-council reviewers</th><td>${usd(a.reviewers && a.reviewers.cost_usd)} <span class="muted">(${a.reviewers ? a.reviewers.sessions : 0} session${a.reviewers && a.reviewers.sessions === 1 ? "" : "s"})</span></td></tr>
+      </tbody></table></div>`;
+  }
+  $main.innerHTML = `
+    <a class="back" href="#/specs">← Specs</a>
+    <h2 style="margin-top:8px">${esc(sp.title)}</h2>
+    <p class="sub"><span class="mono">${esc(sp.file)}</span> · v${sp.version} · <span class="pill ${esc(sp.stage)}">${esc(sp.stage)}</span>
+      ${e && e.small ? '<span class="pill small">small</span>' : ""}</p>
+    ${sp.lint.length ? `<div class="note">${sp.lint.map(esc).join("<br>")}</div>` : ""}
+    ${e && e.economy && e.economy.small ? `<div class="note">${esc(e.economy.advice)}</div>` : ""}
+    <h3>Estimate</h3>
+    ${e ? `<p class="muted" style="margin:0 0 8px">${esc(e.model)} · ${esc(e.calibration)}${e.sizes_from ? ` · sizes reused from <span class="mono">${esc(e.sizes_from)}</span>` : ""}</p>` :
+      `<p class="muted">No saved estimate for v${sp.version}. Run <span class="mono">/spec-council:estimate</span>.</p>`}
+    <div class="panel"><table>
+      <thead><tr><th>ID</th><th>Requirement</th><th>Size</th><th class="num">P50</th><th class="num">P90</th></tr></thead>
+      <tbody>${base}${reqRows}${total}</tbody></table></div>
+    <h3>Actual cost</h3>${actualHtml}`;
+}
+
+// -- calibration -----------------------------------------------------------------
+function barChart(builds) {
+  const W = 720, H = 240, L = 48, B = 34, T = 12, R = 8;
+  const max = Math.max(0.01, ...builds.flatMap((b) => [b.actual_usd || 0, b.predicted_p50 || 0])) * 1.1;
+  const y = (v) => T + (H - T - B) * (1 - v / max);
+  const group = (W - L - R) / Math.max(1, builds.length);
+  const bw = Math.min(28, group / 3);
+  const ticks = 4;
+  let out = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Predicted P50 against actual cost per build">`;
+  for (let i = 0; i <= ticks; i++) {
+    const v = (max / ticks) * i;
+    out += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/>
+            <text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">$${v.toFixed(2)}</text>`;
+  }
+  builds.forEach((b, i) => {
+    const cx = L + group * i + group / 2;
+    const p = b.predicted_p50 || 0, prep = b.prep_usd || 0, act = b.actual_usd || 0, build = act - prep;
+    out += `<rect x="${cx - bw - 2}" y="${y(p)}" width="${bw}" height="${y(0) - y(p)}" rx="2" fill="var(--s-predicted)"><title>${esc(b.spec)}: predicted ${usd(p)}</title></rect>`;
+    out += `<rect x="${cx + 2}" y="${y(build)}" width="${bw}" height="${y(0) - y(build)}" rx="2" fill="var(--s-actual)"><title>${esc(b.spec)}: build ${usd(build)}</title></rect>`;
+    if (prep > 0) out += `<rect x="${cx + 2}" y="${y(act)}" width="${bw}" height="${y(build) - y(act)}" rx="2" fill="var(--s-prep)"><title>${esc(b.spec)}: preparation ${usd(prep)}</title></rect>`;
+    out += `<text x="${cx}" y="${H - B + 16}" text-anchor="middle">${esc(b.spec).slice(0, 16)}</text>`;
+  });
+  return out + `</svg>`;
+}
+
+async function viewCalibration() {
+  const c = await api("/api/calibration");
+  if (c.error) { $main.innerHTML = `<h2>Calibration</h2><p class="error">${esc(c.error)}</p>`; return; }
+  const n = c.builds.length;
+  const rows = c.builds.map((b) => `
+    <tr><td><div>${esc(b.spec)}</div><div class="mono muted">v${esc(b.version)} · ${esc(b.date)}</div></td>
+      <td class="mono">${esc(sizesText(b.sizes))}</td>
+      <td class="num">${b.prep_usd == null ? '<span class="muted">not measured</span>' : usd(b.prep_usd)}</td>
+      <td class="num">${usd(b.build_usd)}</td><td class="num"><b>${usd(b.actual_usd)}</b></td>
+      <td class="num">${usd(b.predicted_p50)}</td><td class="num ${errClass(b.error)}">${signedPct(b.error)}</td></tr>`).join("");
+  const need = Math.max(0, c.min_personal_builds - n);
+  $main.innerHTML = `
+    <h2>Calibration</h2>
+    <p class="sub">Each recorded build against what the table in use now predicts for its size classes.</p>
+    <div class="tiles">
+      <div class="tile"><div class="k">Table</div><div class="v" style="font-size:16px">${esc(c.source)}</div><div class="muted">${esc(c.label)}</div></div>
+      <div class="tile"><div class="k">Recorded builds</div><div class="v">${n}</div>${need ? `<div class="muted">${need} more until your own figures are used</div>` : ""}</div>
+      <div class="tile"><div class="k">Mean absolute error</div><div class="v ${errClass(c.mean_abs_error)}">${pct(c.mean_abs_error)}</div></div>
+      <div class="tile"><div class="k">Priced as</div><div class="v" style="font-size:16px">${esc(c.model)}</div></div>
+    </div>
+    ${n ? `<div class="panel chart">${barChart(c.builds)}
+        <div class="legend"><span><i style="background:var(--s-predicted)"></i>Predicted P50</span>
+          <span><i style="background:var(--s-actual)"></i>Actual: build</span>
+          <span><i style="background:var(--s-prep)"></i>Actual: preparation</span></div></div>
+      <h3>Builds</h3>
+      <div class="panel"><table>
+        <thead><tr><th>Spec</th><th>Sizes</th><th class="num">Preparation</th><th class="num">Build</th><th class="num">Actual</th>
+          <th class="num">Predicted P50</th><th class="num">Error</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+      <p class="muted">Error = (predicted − actual) ÷ actual. Within ±25% is green.</p>`
+      : `<div class="panel empty">No builds recorded yet. After a build: <span class="mono">spec-council actual &lt;spec&gt; --calibrate</span>.</div>`}
+    <p class="muted mono">${esc(c.table)}</p>`;
+}
+
+// -- spending --------------------------------------------------------------------
+let spendDays = 30;
+async function viewSpending(load) {
+  const head = `
+    <h2>Spending</h2>
+    <p class="sub">Claude Code cost on this machine, all projects, from noetivus at list prices.</p>
+    <div class="row"><select id="days">${[7, 30, 90].map((d) => `<option value="${d}"${d === spendDays ? " selected" : ""}>Last ${d} days</option>`).join("")}</select>
+      <button class="primary" id="load">${load ? "Reload" : "Load"}</button>
+      <span class="muted">Runs noetivus over your local transcripts; can take a few seconds.</span></div>`;
+  if (!load) {
+    $main.innerHTML = head + `<div class="panel empty">Not loaded yet.</div>`;
+    wireSpending();
+    return;
+  }
+  $main.innerHTML = head + `<div class="panel empty">Running noetivus…</div>`;
+  wireSpending();
+  const d = await api("/api/spending?days=" + spendDays);
+  if (d.error) { $main.innerHTML = head + `<p class="error">${esc(d.error)}</p>`; wireSpending(); return; }
+  const stack = d.buckets.map((b) => `<div title="${esc(b.bucket)} ${usd(b.usd)}" style="width:${(b.share * 100).toFixed(2)}%;background:var(--b-${b.bucket})"></div>`).join("");
+  const names = {input: "Input", cacheWrite: "Cache writes", cachedRead: "Cached reads", output: "Output"};
+  const bucketRows = d.buckets.map((b) => `<tr><td><i style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--b-${b.bucket});margin-right:8px"></i>${names[b.bucket] || esc(b.bucket)}</td>
+      <td class="num">${Number(b.tokens).toLocaleString()}</td><td class="num">${usd(b.usd)}</td><td class="num">${pct(b.share)}</td></tr>`).join("");
+  const modelRows = d.models.map((m) => `<tr><td class="mono">${esc(m.model)}</td><td class="num">${usd(m.usd)}</td><td class="num">${pct(m.share)}</td></tr>`).join("");
+  const recs = d.recommendations.map((r) => `<li><b>${esc(r.title)}</b> <span class="pill">${esc(r.confidence)}</span>
+      <span class="muted">up to ${usd(r.upper_bound_usd)}</span><div class="muted">${esc(r.evidence)}</div>
+      ${r.actions.length ? `<ul>${r.actions.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}</li>`).join("");
+  $main.innerHTML = head + `
+    <div class="tiles">
+      <div class="tile"><div class="k">Cost, last ${d.days} days</div><div class="v">${usd(d.total_usd)}</div></div>
+      <div class="tile"><div class="k">Sessions</div><div class="v">${d.sessions ?? "—"}</div></div>
+      <div class="tile"><div class="k">API messages</div><div class="v">${d.messages ?? "—"}</div></div>
+    </div>
+    <div class="panel chart"><div style="display:flex;height:18px;border-radius:4px;overflow:hidden">${stack}</div></div>
+    <h3>By token type</h3>
+    <div class="panel"><table><thead><tr><th>Type</th><th class="num">Tokens</th><th class="num">Cost</th><th class="num">Share</th></tr></thead><tbody>${bucketRows}</tbody></table></div>
+    ${modelRows ? `<h3>By model</h3><div class="panel"><table><thead><tr><th>Model</th><th class="num">Cost</th><th class="num">Share</th></tr></thead><tbody>${modelRows}</tbody></table></div>` : ""}
+    <h3>Recommendations</h3>
+    ${recs ? `<div class="panel"><ul class="recs">${recs}</ul></div>` : `<div class="panel empty">No recommendations for this period.</div>`}
+    <p class="muted">Savings are upper bounds from noetivus, not promises.${d.pricing ? ` Prices as of ${esc(d.pricing.asOf)}.` : ""}</p>`;
+  wireSpending();
+}
+function wireSpending() {
+  const sel = document.getElementById("days"), btn = document.getElementById("load");
+  if (sel) sel.onchange = () => { spendDays = Number(sel.value); };
+  if (btn) btn.onclick = () => viewSpending(true).catch(fail);
+}
+
+// -- routing ---------------------------------------------------------------------
+function route() {
+  const h = location.hash || "#/specs";
+  const name = h.startsWith("#/spec/") ? "specs" : h.slice(2);
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.nav === name));
+  let p;
+  if (h.startsWith("#/spec/")) p = viewSpec(decodeURIComponent(h.slice(7)));
+  else if (h === "#/calibration") p = viewCalibration();
+  else if (h === "#/spending") p = viewSpending(false);
+  else p = viewSpecs();
+  p.catch(fail);
+}
+window.addEventListener("hashchange", route);
+api("/api/specs").then((d) => { document.getElementById("project").textContent = d.project; }).catch(() => {});
+route();
+</script>
+</body>
+</html>

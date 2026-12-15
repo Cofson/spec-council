@@ -2,6 +2,18 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.9.0] - 2026-12-15
+
+Web dashboard, phase 1 (read-only). Spec: `specs/web-dashboard.md`.
+
+### Added
+- **`spec-council serve`**: a local web page on `127.0.0.1:8765` over the project's specs and spec-council's own files. GET only; no file writes or model calls; warns when `--host` is not a loopback address. (REQ-001)
+- **Specs view**: every spec with its stage (draft, locked, estimated, built), sizes, P50/P90, actual cost and actual ÷ P50; specs that cannot be read are listed with the error. (REQ-002)
+- **Spec detail**: requirements with size and cost, the session base, the economy advice, and the actual cost split into preparation, build, outside-repository and reviewer spend. (REQ-003)
+- **Calibration view**: recorded builds against the P50 the table in use now predicts, error per build, mean absolute error, and a chart. (REQ-004)
+- **Spending view**: noetivus over the last 7, 30 or 90 days, loaded on request: cost by token type and model, and recommendations; a missing noetivus is reported in the view. (REQ-005)
+- One self-contained HTML page (no outside requests, light and dark), over documented JSON endpoints. (REQ-006)
+
 ## [0.8.0] - 2026-12-15
 
 Small-spec economy. Spec: `specs/small-spec-economy.md`.
