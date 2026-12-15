@@ -225,19 +225,20 @@ spec-council actual specs/a-url-shortener.md --calibrate
 
 In Claude Code, `/spec-council:build "<description>"` runs these steps and **stops after the estimate until you approve the cost**.
 
-**Estimate.** One model call puts each requirement in a size class (XS, S, M, L, XL) with a reason. The rest is arithmetic: a calibration table gives P50 and P90 tokens per size and token type (cache reads, cache writes, input, output), and list prices turn them into dollars. Same sizes, same numbers. You always get a range, never one figure. Example output (one row shown):
+**Estimate.** One model call puts each requirement in a size class (XS, S, M, L, XL) with a reason. The rest is arithmetic: a calibration table gives a **session base** (setup, reading the code, running tests: paid once per build) and a P50/P90 **increment per requirement**, per token type (cache reads, cache writes, input, output); list prices turn them into dollars. Same sizes, same numbers. You always get a range, never one figure. Example output for four S requirements:
 
-> **Total: $5.96 likely (P50), up to $14.90 (P90)** · 6.7M–16.8M tokens
+> **Total: $0.42 likely (P50), up to $1.06 (P90)** · 670k–1.7M tokens
 >
 > | ID | Requirement | Size | Why | Tokens P50–P90 | Cost P50–P90 |
 > |---|---|---|---|---|---|
-> | REQ-002 | Users paste a long URL and get a short code. | S | one endpoint and its tests | 1.7M–4.2M | $1.49–$3.73 |
+> | Base | Build session (once) | - | setup, reading the relevant code, tests, commits | 417k–1.0M | $0.24–$0.60 |
+> | REQ-002 | Users paste a long URL and get a short code. | S | one endpoint and its tests | 63k–158k | $0.05–$0.12 |
 
 The report also shows spec-council's own overhead (a review and a check, averaged from your past runs), and, if [noetivus](https://github.com/cofson/noetivus) is installed, a **Your spending** section: your top three noetivus recommendations from the last 30 days, scaled to this build as upper bounds. Every estimate is saved to `runs/estimates/<id>-v<version>.json` with the spec's requirements hash; `--json` prints it.
 
-**Calibration, honestly.** Out of the box the table holds default priors, not measurements, and every estimate says so: *"uncalibrated: based on default figures, not your history"*. They get replaced by your own data:
+**Calibration, honestly.** The default figures come from three real builds on Claude Code with Opus 5.5 (a CLI todo app, a weather CLI with an outside API, and a CSV export in an existing Node.js repository: $0.44–$0.72 each), and every estimate still says *"uncalibrated: based on default figures, not your history"*. Larger repositories and features are not represented yet, so L and XL are extrapolated. An earlier version priced every requirement as a separate piece of work and came out 12–25× too high on those builds; the session base fixed that. Your own data replaces the defaults:
 
-- `spec-council actual <spec>` asks noetivus for the Claude Code sessions in this repository (and its worktrees), on the spec's branch, from the lock to the **last commit on that branch** (the build ends with a commit; the agent's summary and later chat are not counted; `--until now` or a date overrides), and prints the real tokens and cost next to the estimate (actual / P50).
+- `spec-council actual <spec>` asks noetivus for the Claude Code sessions in this repository (and its worktrees) in two windows: **preparation**, from the start of the spec (`started_at_time`, written by `draft` and `new`) to the lock, on any branch (writing the spec and reading the code); and **build**, on the spec's branch from the lock to the **last commit on that branch** (the agent's summary and later chat are not counted; `--until now` or a date overrides). It prints both, and compares their total with the estimate (total / P50).
 - `--calibrate` records the build in `~/.spec-council/calibration-history.json`: only size classes and token and dollar totals, never prompts, code or file names. From five builds on, it writes `~/.spec-council/calibration.json`, scaled per token type by how your builds compared with the defaults, and estimates say *"calibrated on N of your builds"*.
 - A team can commit its own `.spec-council/calibration.json`; it takes precedence.
 

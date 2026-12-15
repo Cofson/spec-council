@@ -16,6 +16,7 @@ allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/scripts/spec-council" *)
    Add `--model <model>` if the user builds on another model than the table's default, and `--noetivus <path>` if they told you where noetivus is (otherwise it uses `NOETIVUS_PATH` or a `noetivus` command, and skips the spending section if neither exists).
 3. Show the user:
    - the total as a range: likely (P50) and up to (P90). Never present one number alone;
+   - that the total is a session base (paid once: setup, reading the code) plus an increment per requirement;
    - the most expensive requirements, so they can decide whether to cut or split them;
    - the calibration line exactly as printed. If it says "uncalibrated", say plainly that the figures are default priors, not their history;
    - the "Your spending" items, if any, labelled as upper bounds.

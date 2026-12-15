@@ -3,8 +3,9 @@
 How it works:
 1. One model call puts every requirement in a size class (XS, S, M, L, XL)
    with a one-line reason.
-2. Everything after that is arithmetic: a calibration table gives P50 and P90
-   tokens per size class and token type, and list prices turn tokens into
+2. Everything after that is arithmetic: a calibration table gives a session
+   base (setup, reading the code; paid once per build) and P50/P90 token
+   increments per size class and token type; list prices turn tokens into
    dollars. The same classes always give the same numbers.
 
 Calibration tables, first found wins:
@@ -170,6 +171,7 @@ class Estimate:
     calibration: str
     calibration_source: str
     rows: list[Row]
+    base: Row | None
     overhead: dict
     spending: dict
     usage: Usage = field(default_factory=Usage)
@@ -177,11 +179,12 @@ class Estimate:
 
     @property
     def total(self) -> dict:
-        t50 = {k: sum(r.tokens_p50[k] for r in self.rows) for k in BUCKETS}
-        t90 = {k: sum(r.tokens_p90[k] for r in self.rows) for k in BUCKETS}
+        parts = ([self.base] if self.base else []) + self.rows
+        t50 = {k: sum(r.tokens_p50[k] for r in parts) for k in BUCKETS}
+        t90 = {k: sum(r.tokens_p90[k] for r in parts) for k in BUCKETS}
         return {"tokens_p50": t50, "tokens_p90": t90,
-                "usd_p50": round(sum(r.usd_p50 for r in self.rows), 4),
-                "usd_p90": round(sum(r.usd_p90 for r in self.rows), 4)}
+                "usd_p50": round(sum(r.usd_p50 for r in parts), 4),
+                "usd_p90": round(sum(r.usd_p90 for r in parts), 4)}
 
     def as_dict(self) -> dict:
         return {
@@ -194,6 +197,9 @@ class Estimate:
             "requirements": [{"id": r.id, "text": r.text, "size": r.size, "reason": r.reason,
                               "tokens_p50": r.tokens_p50, "tokens_p90": r.tokens_p90,
                               "usd_p50": round(r.usd_p50, 4), "usd_p90": round(r.usd_p90, 4)} for r in self.rows],
+            "base": None if not self.base else {
+                "reason": self.base.reason, "tokens_p50": self.base.tokens_p50, "tokens_p90": self.base.tokens_p90,
+                "usd_p50": round(self.base.usd_p50, 4), "usd_p90": round(self.base.usd_p90, 4)},
             "total": self.total, "overhead": self.overhead, "spending": self.spending,
             "usage": self.usage.as_dict(),
         }
@@ -209,6 +215,17 @@ def build_rows(spec: Spec, sizes: dict, agent_tab: dict, prices: pricing.PriceTa
         rows.append(Row(r.id, r.text, s, sizes[r.id]["reason"], p50, p90,
                         prices.cost(model, p50), prices.cost(model, p90)))
     return rows
+
+
+def build_base(agent_tab: dict, prices: pricing.PriceTable, model: str) -> Row | None:
+    """The per-build session base, or None for a schema-1 table without one."""
+    entry = agent_tab.get("base")
+    if not entry:
+        return None
+    p50 = {k: int(entry["p50"].get(k, 0)) for k in BUCKETS}
+    p90 = {k: int(entry["p90"].get(k, 0)) for k in BUCKETS}
+    return Row("BASE", "Session base", "-", entry.get("meaning", "setup and reading the code, once per build"),
+               p50, p90, prices.cost(model, p50), prices.cost(model, p90))
 
 
 def overhead(runs: Path, table: dict) -> dict:
@@ -294,7 +311,8 @@ def estimate(spec: Spec, spec_path: Path, provider: Provider, *, agent: str = DE
         locked_hash=spec.meta.get("locked_hash") if spec.status == "locked" else None,
         agent=agent, model=model, prices_as_of=prices.as_of, prices_source=prices.source,
         calibration=calibration_label(table, agent_tab), calibration_source=str(table_path),
-        rows=rows, overhead=overhead(project / "runs", table), spending={}, usage=used,
+        rows=rows, base=build_base(agent_tab, prices, model), overhead=overhead(project / "runs", table),
+        spending={}, usage=used,
         created=datetime.now().astimezone().isoformat(timespec="seconds"),
     )
     est.spending = spending(cmd, est.total["usd_p50"], noet_error)
@@ -345,6 +363,11 @@ def to_markdown(est: Estimate) -> str:
         "| ID | Requirement | Size | Why | Tokens P50–P90 | Cost P50–P90 |",
         "|---|---|---|---|---|---|",
     ]
+    if est.base:
+        b = est.base
+        lines.append(f"| Base | Build session (once) | - | {_cell(b.reason)} | "
+                     f"{tok(sum(b.tokens_p50.values()))}–{tok(sum(b.tokens_p90.values()))} | "
+                     f"{usd(b.usd_p50)}–{usd(b.usd_p90)} |")
     for r in est.rows:
         text = r.text if len(r.text) <= 70 else r.text[:67] + "..."
         lines.append(f"| {r.id} | {_cell(text)} | {r.size} | {_cell(r.reason)} | "
@@ -370,7 +393,8 @@ def to_markdown(est: Estimate) -> str:
             lines.append(f"{i}. **{it['title']}** [{it['confidence']} confidence]: up to "
                          f"{usd(it['this_build_upper_bound_usd'])} on this build "
                          f"(upper bound; {it['share_of_period_cost'] * 100:.0f}% of your recent cost). {it['evidence']}")
-    lines += ["", "Sizes come from one model call; the figures are arithmetic on the calibration table. "
+    lines += ["", "Sizes come from one model call; the figures are arithmetic on the calibration table "
+              "(a session base once, plus an increment per requirement). "
               "After the build, `spec-council actual` shows what it really cost.", "",
               f"_Cost of this estimate: {est.usage.summary()}._"]
     return "\n".join(lines) + "\n"

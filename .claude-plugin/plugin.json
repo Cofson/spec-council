@@ -1,6 +1,6 @@
 {
   "name": "spec-council",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "Spec-first workflow for coding agents: draft a spec from plain English, review it with several agents, lock it, estimate what it will cost to build, implement against it, check that the code matches it, and compare the real cost with the estimate.",
   "author": {
     "name": "Filip Dimitrijević",

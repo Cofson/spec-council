@@ -2,6 +2,17 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.7.0] - 2026-12-15
+
+Estimate model v2, from three real builds (macOS, Claude Code, Opus 5.5). Spec: `specs/estimate-model-v2.md`.
+
+### Changed
+- **Estimate = session base + increment per requirement.** The old model priced every requirement as a separate piece of work and came out 12–25× too high: CLI todo app $6.56 → $0.54, weather CLI $16.56 → $0.72, CSV export in Launch Risk Radar $10.74 → $0.44. The agent builds all requirements in one session and pays for setup and reading the code once. The calibration table (schema 2) has a `base` per agent; the report shows it as its own row. Schema-1 tables still work, with a base of zero. (REQ-001)
+- **New default figures from those three builds**: the new model gives $0.45, $0.71 and $0.59 for them. L and XL are extrapolated; larger repositories are not represented yet, and the table's note says so. (REQ-002)
+- **`actual` measures preparation too**: from `started_at_time` (now written by `draft` and `new`) to the lock, in the repository on any branch, then the build as before. The estimate is compared with preparation + build. Without `started_at_time`, preparation is reported as not measured. (REQ-003, REQ-004)
+- Calibration records preparation + build, with both parts stored; the personal table scales the base and the increments by the same factors. (REQ-005)
+- Default overhead: review $1.10, check $0.35, from real runs. (REQ-006)
+
 ## [0.6.2] - 2026-12-15
 
 From the second real run (CLI todo app: estimate $6.56, actual $0.54).

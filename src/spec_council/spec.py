@@ -208,6 +208,7 @@ id: {slug}
 title: {title}
 status: draft
 version: 0
+started_at_time: {started}
 ---
 
 # {title}
@@ -229,5 +230,10 @@ What problem this solves and for whom, in two or three sentences.
 """
 
 
+def now_iso() -> str:
+    """Local time with time zone, to the second (used for started_at_time and locked_at_time)."""
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
 def new_spec(title: str) -> str:
-    return TEMPLATE.format(title=title.strip(), slug=slugify(title))
+    return TEMPLATE.format(title=title.strip(), slug=slugify(title), started=now_iso())

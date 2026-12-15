@@ -94,13 +94,26 @@ class Actual:
     reviewer_sessions: int = 0
     reviewer_usd: float = 0.0
     until_source: str = ""
+    prep_started: str | None = None
+    prep_sessions: int = 0
+    prep_tokens: dict | None = None
+    prep_usd: float | None = None
+
+    @property
+    def total_usd(self) -> float:
+        return self.cost_usd + (self.prep_usd or 0.0)
+
+    @property
+    def total_tokens(self) -> dict:
+        prep = self.prep_tokens or {}
+        return {k: self.tokens.get(k, 0) + prep.get(k, 0) for k in BUCKETS}
 
     @property
     def ratio(self) -> float | None:
         if not self.estimate:
             return None
         p50 = self.estimate["total"]["usd_p50"]
-        return self.cost_usd / p50 if p50 else None
+        return self.total_usd / p50 if p50 else None
 
     def as_dict(self) -> dict:
         return {"kind": "spec-council-actual", "schema_version": 1,
@@ -108,6 +121,10 @@ class Actual:
                 "branch_note": self.branch_note, "window": {"since": self.since, "until": self.until, "until_source": self.until_source},
                 "folders": self.folders, "sessions": self.sessions, "partial_sessions": self.partial_sessions,
                 "messages": self.messages, "tokens": self.tokens, "cost_usd": round(self.cost_usd, 4),
+                "preparation": None if self.prep_usd is None else {
+                    "since": self.prep_started, "sessions": self.prep_sessions, "tokens": self.prep_tokens,
+                    "cost_usd": round(self.prep_usd, 4)},
+                "total_usd": round(self.total_usd, 4),
                 "models": self.models, "prices_as_of": self.prices_as_of,
                 "estimate": None if not self.estimate else {
                     "usd_p50": self.estimate["total"]["usd_p50"], "usd_p90": self.estimate["total"]["usd_p90"],
@@ -161,13 +178,25 @@ def measure(spec: Spec, spec_path: Path, *, until: str | None = None, branch: st
     # Everything spent since the lock, and the part that was spec-council's own
     # reviewer calls (they run in their own folder). What is left happened in
     # other folders: other work, or this build run from outside the repository.
+    # Preparation: writing the spec and reading the code, from the start of the
+    # spec to the lock, in this repository, on any branch.
+    started = spec.meta.get("started_at_time")
+    prep_s, prep_tok, prep_usd = 0, None, None
+    if started:
+        prep_args = ["--since", started, "--until", since]
+        for f in folders:
+            prep_args += ["--cwd", str(f)]
+        prep = noet.run_report(cmd, prep_args)
+        prep_s, prep_usd = _totals(prep)
+        prep_tok = {k: int((prep.get("tokens") or {}).get(k, 0)) for k in BUCKETS}
     window = ["--since", since] + (["--until", until] if until else [])
     all_s, all_usd = _totals(noet.run_report(cmd, window))
     rev_s, rev_usd = _totals(noet.run_report(cmd, window + ["--cwd", reviewer_dir()]))
     out_s = max(0, all_s - sessions - rev_s)
     out_usd = max(0.0, all_usd - cost - rev_usd)
     return Actual(spec_id, spec.version, b, note, since, until, len(folders), sessions, partial, messages,
-                  tokens, cost, models, saved, est_note, as_of, out_s, out_usd, rev_s, rev_usd, until_source)
+                  tokens, cost, models, saved, est_note, as_of, out_s, out_usd, rev_s, rev_usd, until_source,
+                  started, prep_s, prep_tok, prep_usd)
 
 
 def build_end(until: str | None, branch: str, since: str, cwd: Path) -> tuple[str | None, str]:
@@ -218,7 +247,15 @@ def to_markdown(a: Actual) -> str:
             else ""))
     if a.branch_note:
         lines.append(f"Note: {a.branch_note}.")
-    lines += ["", f"**{est.usd(a.cost_usd)}** at list price" + (f" (prices as of {a.prices_as_of})" if a.prices_as_of else "")
+    lines += [""]
+    if a.prep_usd is not None:
+        lines += [f"**Total {est.usd(a.total_usd)}** = preparation {est.usd(a.prep_usd)} "
+                  f"(spec and reading the code, {a.prep_sessions} session(s), since {a.prep_started}) "
+                  f"+ build {est.usd(a.cost_usd)}." + (f" Prices as of {a.prices_as_of}." if a.prices_as_of else ""), ""]
+    else:
+        lines += ["Preparation not measured: this spec has no started_at_time (it was not made with "
+                  "`spec-council draft` or `new` 0.7.0+), so only the build is compared with the estimate.", ""]
+    lines += [f"Build: **{est.usd(a.cost_usd)}** at list price"
               + f" · {a.sessions} session(s) · {a.messages} messages · {est.tok(total_tokens)} tokens", "",
               "| Token type | Tokens |", "|---|---|"]
     for k, label in (("cachedRead", "cache reads"), ("cacheWrite", "cache writes"), ("input", "uncached input"),
@@ -229,13 +266,14 @@ def to_markdown(a: Actual) -> str:
         e = a.estimate["total"]
         verdict = ""
         if a.ratio is not None:
-            if a.cost_usd > e["usd_p90"]:
+            if a.total_usd > e["usd_p90"]:
                 verdict = " Above the P90 estimate."
-            elif a.cost_usd < e["usd_p50"]:
+            elif a.total_usd < e["usd_p50"]:
                 verdict = " Below the likely (P50) estimate."
             else:
                 verdict = " Between P50 and P90."
-        lines.append(f"Estimate: {est.usd(e['usd_p50'])} likely, up to {est.usd(e['usd_p90'])} · actual / P50 = "
+        lines.append(f"Estimate: {est.usd(e['usd_p50'])} likely, up to {est.usd(e['usd_p90'])} · "
+                     f"{'total' if a.prep_usd is not None else 'build'} / P50 = "
                      f"{a.ratio:.2f}.{verdict}" if a.ratio is not None else
                      f"Estimate: {est.usd(e['usd_p50'])}–{est.usd(e['usd_p90'])}.")
     if a.estimate_note:
@@ -288,7 +326,9 @@ def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_A
         sizes[r["size"]] = sizes.get(r["size"], 0) + 1
     dominant = max(a.models, key=lambda m: m["cost_usd"])["model"] if a.models else None
     entry = {"spec": a.spec_id, "version": a.version, "project": _project_key(project), "agent": agent,
-             "sizes": sizes, "tokens": a.tokens, "cost_usd": round(a.cost_usd, 4), "model": dominant,
+             "sizes": sizes, "tokens": a.total_tokens, "cost_usd": round(a.total_usd, 4),
+             "prep_usd": None if a.prep_usd is None else round(a.prep_usd, 4), "build_usd": round(a.cost_usd, 4),
+             "model": dominant,
              "date": datetime.now().astimezone().date().isoformat()}
     path = history_path()
     hist = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"kind": "spec-council-history", "builds": []}
@@ -317,17 +357,21 @@ def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_A
 def personal_table(builds: list[dict], agent: str) -> dict:
     """Default table scaled per token type by how your builds compared with it.
 
-    For each build, ratio = actual tokens / default P50 tokens for its size classes.
-    P50 is scaled by the median ratio, P90 by the 90th-percentile ratio (never
-    below the median), so the P50-P90 spread reflects how much your builds vary.
+    For each build, expected = default base + default increments for its size
+    classes, and ratio = actual tokens / expected, per token type. The base and
+    every increment are scaled by the same factors: P50 by the median ratio,
+    P90 by the 90th-percentile ratio (never below the median).
     """
-    base = est.default_table()
-    sizes = base["agents"][agent]["sizes"] if agent in base["agents"] else base["agents"][est.DEFAULT_AGENT]["sizes"]
+    default = est.default_table()
+    agents = default["agents"]
+    tab = agents[agent] if agent in agents else agents[est.DEFAULT_AGENT]
+    sizes, base = tab["sizes"], tab.get("base")
     factors50, factors90 = {}, {}
     for k in BUCKETS:
         ratios = []
         for b in builds:
-            expected = sum(sizes[s]["p50"].get(k, 0) * n for s, n in b["sizes"].items() if s in sizes)
+            expected = (base["p50"].get(k, 0) if base else 0) + \
+                sum(sizes[s]["p50"].get(k, 0) * n for s, n in b["sizes"].items() if s in sizes)
             if expected > 0:
                 ratios.append(b["tokens"].get(k, 0) / expected)
         if not ratios:
@@ -337,18 +381,21 @@ def personal_table(builds: list[dict], agent: str) -> dict:
         med = statistics.median(ratios)
         q90 = ratios[min(len(ratios) - 1, int(0.9 * len(ratios)))]
         factors50[k], factors90[k] = med, max(q90, med)
-    models = [b["model"] for b in builds if b.get("model")]
-    model = max(set(models), key=models.count) if models else base["agents"][est.DEFAULT_AGENT]["model"]
-    new_sizes = {}
-    for s, entry in sizes.items():
-        new_sizes[s] = {"meaning": entry.get("meaning", ""),
-                        "p50": {k: int(entry["p50"].get(k, 0) * factors50[k]) for k in BUCKETS},
-                        "p90": {k: int(entry["p50"].get(k, 0) * factors90[k] * (entry["p90"].get(k, 0) / entry["p50"][k]
-                                       if entry["p50"].get(k) else 1)) for k in BUCKETS}}
+
+    def scale(entry: dict) -> dict:
+        out = {"meaning": entry.get("meaning", ""),
+               "p50": {k: int(entry["p50"].get(k, 0) * factors50[k]) for k in BUCKETS},
+               "p90": {k: int(entry["p90"].get(k, 0) * factors90[k]) for k in BUCKETS}}
         for k in BUCKETS:  # P90 never below P50
-            new_sizes[s]["p90"][k] = max(new_sizes[s]["p90"][k], new_sizes[s]["p50"][k])
-    return {"kind": "spec-council-calibration", "schema_version": 1, "source": "personal",
+            out["p90"][k] = max(out["p90"][k], out["p50"][k])
+        return out
+
+    models = [b["model"] for b in builds if b.get("model")]
+    model = max(set(models), key=models.count) if models else tab["model"]
+    agent_tab = {"model": model, "builds": len(builds), "sizes": {s: scale(e) for s, e in sizes.items()},
+                 "factors": {"p50": factors50, "p90": factors90}}
+    if base:
+        agent_tab["base"] = scale(base)
+    return {"kind": "spec-council-calibration", "schema_version": 2, "source": "personal",
             "note": "Written by `spec-council actual --calibrate` from your own builds. Delete it to go back to the defaults.",
-            "agents": {agent: {"model": model, "builds": len(builds), "sizes": new_sizes,
-                               "factors": {"p50": factors50, "p90": factors90}}},
-            "overhead_default": base["overhead_default"]}
+            "agents": {agent: agent_tab}, "overhead_default": default["overhead_default"]}
