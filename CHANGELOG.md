@@ -2,6 +2,21 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.11.0] - 2026-12-15
+
+Draft specs from the dashboard. Spec: `specs/dashboard-draft.md`.
+
+### Added
+- **New spec tab** in `spec-council serve`: a description (any language, up to 20,000 characters) and an optional title become `specs/<slug>.md`, with the same drafting as `spec-council draft` and the project's config; it names the drafting model and shows the requirements, open questions, cost and next commands. (REQ-001, REQ-004)
+- `POST /api/draft` runs one draft at a time in the background and `GET /api/draft` reports it; existing files are never overwritten; failed drafts go to `runs/draft-failed-*.md`. `GET /api/config` names the editor and whether drafting is on. (REQ-002)
+- The spec detail page lists the spec's open questions. (REQ-004)
+
+### Security
+- Drafting is the dashboard's only write. It is on only on a loopback address, can be turned off with `--no-drafts`, and needs a per-start token carried by the page, a JSON body of at most 64 KB and the dashboard's own origin when the browser sends one. (REQ-003)
+
+### Changed
+- `serve --config` chooses the config that drafts (default: the project's `.spec-council.toml`, else the built-in Claude Code CLI). (REQ-002)
+
 ## [0.10.0] - 2026-12-15
 
 Budget guard. Spec: `specs/budget-guard.md`.

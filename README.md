@@ -282,13 +282,22 @@ spec-council serve            # http://127.0.0.1:8765/
 
 With the plugin only (no pip install), run the plugin's launcher in a terminal in the project folder: `~/.claude/plugins/cache/cofson/spec-council/<version>/scripts/spec-council serve`.
 
-A local, read-only web page over the files spec-council already writes:
+A local web page over the files spec-council already writes, plus one way to create a spec:
 
-- **Specs**: every `specs/*.md` with its stage (draft, locked, estimated, built), size classes, P50/P90, actual cost and actual ÷ P50. Click a spec for its requirements with sizes and costs, the session base, and the actual cost split into preparation and build, with outside-repository and reviewer spend.
+- **New spec**: describe what to build, in any language, and get `specs/<slug>.md` with numbered requirements, acceptance criteria, non-goals and open questions. It is the same drafting as `spec-council draft`, with the config's editor model and usually a few cents. The tab shows the requirements, the open questions, the cost and the next commands (answer the open questions, estimate, review, lock).
+- **Specs**: every `specs/*.md` with its stage (draft, locked, estimated, built), size classes, P50/P90, actual cost and actual ÷ P50. Click a spec for its open questions, its requirements with sizes and costs, the session base, and the actual cost split into preparation and build, with outside-repository and reviewer spend.
 - **Calibration**: every build in `~/.spec-council/calibration-history.json` against what the table in use now predicts for its size classes, the error per build, the mean absolute error, and a chart.
 - **Spending**: runs noetivus when you open it (last 7, 30 or 90 days): cost by token type and by model, and noetivus's recommendations.
 
-It listens on `127.0.0.1` only (`--host` to change, with a warning), serves GET requests only, writes no files and calls no model. The page is one HTML file with no outside requests. Options: `--port`, `--project`, `--noetivus`.
+It listens on `127.0.0.1` only (`--host` to change, with a warning). The page is one HTML file with no outside requests. Options: `--port`, `--project`, `--noetivus`, `--config` (which config drafts; default: `.spec-council.toml` in the project, else the built-in Claude Code CLI), `--no-drafts`.
+
+**What it writes.** Everything is read-only except `POST /api/draft`, which writes one new file to `specs/` (or `runs/draft-failed-*.md` when the draft still has problems after one repair) and never overwrites an existing file. Drafting:
+
+- is on only when the server listens on a loopback address, and `--no-drafts` turns it off;
+- needs the token the page carries in the `X-Spec-Council-Token` header (a new one on every start), a JSON body of at most 64 KB, and, if the browser sends an `Origin` header, the dashboard's own origin. A page on another site cannot start a draft;
+- runs one draft at a time in the background.
+
+Every other write method or path returns 405.
 
 The page reads JSON endpoints that other tools can use too:
 
@@ -298,6 +307,9 @@ The page reads JSON endpoints that other tools can use too:
 | `/api/specs/<id>` | The spec with `requirements` (size, P50, P90), `estimate` (base, economy, calibration) and the saved `actual`; 404 if unknown |
 | `/api/calibration` | `{source, label, model, builds: [{spec, sizes, prep_usd, build_usd, actual_usd, predicted_p50, error}], mean_abs_error}` |
 | `/api/spending?days=N` | N = 7, 30 or 90: `{total_usd, buckets, models, recommendations}`, or `{error}` when noetivus is missing or fails |
+| `/api/config` | `{project, drafts, drafts_off, editor: {provider, model, config}}` |
+| `POST /api/draft` | Body `{description, title?}` with the token header. Starts a draft: 202, or 409 while one runs, 403 without the token, from another origin or with drafting off, 400 or 413 for a bad body |
+| `GET /api/draft` | `{state: idle \| running \| done \| failed \| disabled}`: running has `elapsed_s`; done has `file, id, title, requirements, open_questions, usage, attempts`; failed has `error, problems` and maybe `saved` |
 
 ## Use from Cursor, Codex and other MCP clients
 
