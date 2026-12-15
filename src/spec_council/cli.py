@@ -13,6 +13,10 @@
     spec-council actual specs/x.md                what the build really cost (needs noetivus)
     spec-council budget specs/x.md --set 1.50     approve a budget for the build; without options, show it
     spec-council guard install                    track the budget live in Claude Code and stop at the limit
+    spec-council specs | show <id> | calibration  what spec-council knows about the project
+
+Add --json to draft, lint, lock, specs, show, calibration, estimate and actual for
+machine-readable output (docs/json-contract.md): apps such as Noetivus build on it.
 """
 
 from __future__ import annotations
@@ -54,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     draft.add_argument("--out", type=Path, help="Where to write it (default: specs/<slug>.md)")
     draft.add_argument("--force", action="store_true", help="Overwrite an existing file")
     draft.add_argument("--config", type=Path, help=CONFIG_HELP + " (the [editor] writes the draft)")
+    draft.add_argument("--json", action="store_true", help=JSON_HELP)
 
     estimate = sub.add_parser("estimate", help="Token and cost estimate for building the spec, per requirement")
     estimate.add_argument("spec", type=Path)
@@ -97,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     lint = sub.add_parser("lint", help="Check a spec's structure (IDs, criteria, non-goals)")
     lint.add_argument("spec", type=Path)
     lint.add_argument("--strict", action="store_true", help="Treat warnings as errors")
+    lint.add_argument("--json", action="store_true", help=JSON_HELP)
 
     review = sub.add_parser("review", help="Run review rounds on a spec")
     review.add_argument("spec", type=Path, help="Path to the spec (Markdown)")
@@ -106,6 +112,18 @@ def main(argv: list[str] | None = None) -> int:
 
     lock = sub.add_parser("lock", help="Mark an approved spec as locked (bumps version, records a hash)")
     lock.add_argument("spec", type=Path)
+    lock.add_argument("--json", action="store_true", help=JSON_HELP)
+
+    specs = sub.add_parser("specs", help="List the specs in specs/ with stage, estimate and actual cost")
+    specs.add_argument("--json", action="store_true", help=JSON_HELP)
+
+    show = sub.add_parser("show", help="One spec: requirements with sizes and costs, open questions, estimate, actual")
+    show.add_argument("spec", help="Spec file or id")
+    show.add_argument("--json", action="store_true", help=JSON_HELP)
+
+    calib = sub.add_parser("calibration", help="Recorded builds against what the calibration table in use predicts")
+    calib.add_argument("--agent", default="claude-code", help="Build agent (default: claude-code)")
+    calib.add_argument("--json", action="store_true", help=JSON_HELP)
 
     check = sub.add_parser("check", help="Check a code change against the spec")
     check.add_argument("spec", type=Path)
@@ -145,8 +163,24 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return COMMANDS[args.command](args)
     except (ProviderError, NoetivusError, ValueError, KeyError) as e:
-        print(f"Error: {e}", file=sys.stderr)
+        if getattr(args, "json", None) is True:
+            _emit("error", {"command": args.command, "error": str(e)})
+        else:
+            print(f"Error: {e}", file=sys.stderr)
         return 1
+
+
+JSON_HELP = "Print JSON (see docs/json-contract.md) instead of text"
+JSON_SCHEMA_VERSION = 1
+
+
+def _emit(kind: str, data: dict) -> None:
+    """Print one JSON document of the public contract (docs/json-contract.md)."""
+    from . import __version__
+
+    doc = {"kind": f"spec-council-{kind}", "schema_version": JSON_SCHEMA_VERSION, "tool_version": __version__}
+    doc.update(data)
+    print(json.dumps(doc, ensure_ascii=False, indent=2))
 
 
 def cmd_new(args) -> int:
@@ -175,8 +209,12 @@ def cmd_draft(args) -> int:
             description = args.from_file.read_text(encoding="utf-8")
     else:
         description = args.description or ""
+    as_json = getattr(args, "json", False)
     if args.out and args.out.exists() and not args.force:
-        print(f"{args.out} already exists (use --force to overwrite).", file=sys.stderr)
+        if as_json:
+            _emit("error", {"command": "draft", "error": f"{args.out} already exists", "code": "exists"})
+        else:
+            print(f"{args.out} already exists (use --force to overwrite).", file=sys.stderr)
         return 2
     editor = load_editor(args.config)
     try:
@@ -185,16 +223,35 @@ def cmd_draft(args) -> int:
         failed = Path("runs") / f"draft-failed-{datetime.now().strftime('%Y%m%d-%H%M%S')}.md"
         failed.parent.mkdir(parents=True, exist_ok=True)
         failed.write_text(e.answer, encoding="utf-8")
+        if as_json:
+            _emit("error", {"command": "draft", "error": "The drafted spec still has problems after one repair.",
+                            "code": "draft_failed", "problems": e.found, "saved": str(failed),
+                            "usage": e.usage.as_dict()})
+            return 1
         print(f"Error: {e}\nThe last answer is in {failed}; nothing was written to specs/.", file=sys.stderr)
         print(f"Cost of this draft: {e.usage.summary()}", file=sys.stderr)
         return 1
     out = args.out or Path("specs") / f"{specfmt.slugify(result.title)}.md"
     if out.exists() and not args.force:
-        print(f"{out} already exists (use --force to overwrite, or --out for another path).", file=sys.stderr)
+        if as_json:
+            _emit("error", {"command": "draft", "error": f"{out} already exists; nothing was overwritten",
+                            "code": "exists", "file": str(out), "usage": result.usage.as_dict()})
+        else:
+            print(f"{out} already exists (use --force to overwrite, or --out for another path).", file=sys.stderr)
         return 2
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(result.text, encoding="utf-8")
     spec = specfmt.parse(result.text)
+    if as_json:
+        from .draft import open_questions
+
+        _emit("draft", {"file": str(out), "id": spec.meta.get("id"), "title": result.title,
+                        "status": spec.status, "version": spec.version,
+                        "requirements": [{"id": r.id, "text": r.text, "criteria": r.criteria}
+                                         for r in spec.requirements],
+                        "open_questions": open_questions(result.text),
+                        "attempts": result.attempts, "usage": result.usage.as_dict()})
+        return 0
     print(f"Created {out}: {len(spec.requirements)} requirement(s), status draft.")
     opens = _open_questions(result.text)
     if opens:
@@ -239,7 +296,10 @@ def cmd_estimate(args) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(md, encoding="utf-8")
     if args.json:
-        print(json.dumps(result.as_dict(), indent=2, ensure_ascii=False))
+        from . import __version__
+
+        print(json.dumps({**result.as_dict(), "tool_version": __version__, "saved": str(saved)},
+                         indent=2, ensure_ascii=False))
     else:
         print(md)
         print(f"Saved to {saved}.")
@@ -257,6 +317,9 @@ def cmd_actual(args) -> int:
         data = result.as_dict()
         if message:
             data["calibration_message"] = message
+        from . import __version__
+
+        data["tool_version"], data["saved"] = __version__, str(saved)
         print(json.dumps(data, indent=2))
     else:
         print(act.to_markdown(result))
@@ -319,10 +382,16 @@ def _load(path: Path):
 def cmd_lint(args) -> int:
     spec = _load(args.spec)
     findings = specfmt.lint(spec)
-    for f in findings:
-        print(f)
     errors = sum(f.level == "error" for f in findings)
     warnings = len(findings) - errors
+    if getattr(args, "json", False):
+        _emit("lint", {"file": str(args.spec), "id": spec.meta.get("id") or args.spec.stem, "status": spec.status,
+                       "version": spec.version, "requirements": len(spec.requirements),
+                       "errors": errors, "warnings": warnings,
+                       "findings": [{"level": f.level, "message": f.message, "line": f.line} for f in findings]})
+        return 1 if errors or (args.strict and warnings) else 0
+    for f in findings:
+        print(f)
     print(f"{args.spec}: {len(spec.requirements)} requirement(s), {errors} error(s), {warnings} warning(s), status {spec.status}")
     return 1 if errors or (args.strict and warnings) else 0
 
@@ -346,6 +415,11 @@ def cmd_lock(args) -> int:
     branch = current_branch(args.spec.resolve().parent)
     text, spec = specfmt.lock(args.spec.read_text(encoding="utf-8"), branch=branch)
     args.spec.write_text(text, encoding="utf-8")
+    if getattr(args, "json", False):
+        _emit("lock", {"file": str(args.spec), "id": spec.meta.get("id") or args.spec.stem, "version": spec.version,
+                       "requirements": len(spec.requirements), "locked_hash": spec.meta["locked_hash"],
+                       "branch": spec.meta["branch"], "locked_at_time": spec.meta["locked_at_time"]})
+        return 0
     print(f"Locked {args.spec}: version {spec.version}, {len(spec.requirements)} requirement(s), "
           f"hash {spec.meta['locked_hash']}, branch {spec.meta['branch']}, at {spec.meta['locked_at_time']}")
     return 0
@@ -454,13 +528,92 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_specs(args) -> int:
+    from .inventory import list_specs
+
+    project = Path.cwd()
+    items = list_specs(project)
+    if args.json:
+        _emit("specs", {"project": str(project), "specs": items})
+        return 0
+    if not items:
+        print("No specs in specs/.")
+        return 0
+    for sp in items:
+        if "error" in sp:
+            print(f"{sp['file']}: cannot read: {sp['error']}")
+            continue
+        e, a = sp["estimate"], sp["actual"]
+        cost = f"P50 ${e['usd_p50']:.2f}" if e and e.get("usd_p50") is not None else "no estimate"
+        spent = f", actual ${a['total_usd']:.2f}" if a and a.get("total_usd") is not None else ""
+        print(f"{sp['id']:<32} v{sp['version']:<3} {sp['stage']:<10} {sp['requirements']:>3} req  {cost}{spent}")
+    return 0
+
+
+def _find_spec(ref: str) -> Path:
+    path = Path(ref)
+    if path.suffix == ".md" or path.is_file():
+        if not path.is_file():
+            raise ValueError(f"Spec not found: {ref}")
+        return path
+    candidate = Path("specs") / f"{ref}.md"
+    if candidate.is_file():
+        return candidate
+    for p in sorted(Path("specs").glob("*.md")) if Path("specs").is_dir() else []:
+        try:
+            if specfmt.load(p).meta.get("id") == ref:
+                return p
+        except Exception:  # noqa: BLE001
+            continue
+    raise ValueError(f"No spec with id or file '{ref}' in specs/")
+
+
+def cmd_show(args) -> int:
+    from .inventory import spec_detail
+
+    path = _find_spec(args.spec)
+    detail = spec_detail(Path.cwd(), specfmt.load(path).meta.get("id") or path.stem)
+    if detail is None:
+        raise ValueError(f"{path} is not in specs/ of this folder")
+    if args.json:
+        _emit("show", detail)
+        return 0
+    print(f"{detail['title']} ({detail['file']}, v{detail['version']}, {detail['stage']})")
+    for r in detail["requirements"]:
+        cost = f"${r['usd_p50']:.2f}" if r.get("usd_p50") is not None else "-"
+        print(f"  {r['id']}  {r.get('size') or '-':<2}  {cost:>7}  {r['text']}")
+    if detail["open_questions"]:
+        print("Open questions:")
+        for q in detail["open_questions"]:
+            print(f"  - {q}")
+    return 0
+
+
+def cmd_calibration(args) -> int:
+    from .inventory import calibration
+
+    data = calibration(Path.cwd(), args.agent)
+    if data.get("error"):
+        raise ValueError(data["error"])
+    if args.json:
+        _emit("calibration", data)
+        return 0
+    print(f"Table: {data['source']} ({data['label']}), priced as {data['model']}")
+    for b in data["builds"]:
+        err = f"{b['error'] * 100:+.0f}%" if b.get("error") is not None else "-"
+        print(f"  {b['spec']:<24} actual ${b['actual_usd'] or 0:.2f}  predicted ${b['predicted_p50'] or 0:.2f}  {err}")
+    if data["mean_abs_error"] is not None:
+        print(f"Mean absolute error: {data['mean_abs_error'] * 100:.0f}%")
+    return 0
+
+
 def cmd_mcp(args) -> int:
     from .mcp_server import serve
 
     return serve(args.root, args.config)
 
 
-COMMANDS = {"budget": cmd_budget, "guard": cmd_guard, "draft": cmd_draft, "estimate": cmd_estimate, "actual": cmd_actual, "mcp": cmd_mcp, "benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check, "serve": cmd_serve}
+COMMANDS = {"budget": cmd_budget, "guard": cmd_guard, "draft": cmd_draft, "estimate": cmd_estimate, "actual": cmd_actual, "mcp": cmd_mcp, "benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check, "specs": cmd_specs, "show": cmd_show, "calibration": cmd_calibration, "serve": cmd_serve}
 
 
 if __name__ == "__main__":
