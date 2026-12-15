@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from . import budget as bud
 from . import estimate as est
 from . import noetivus as noet
 from .pricing import BUCKETS
@@ -98,6 +99,13 @@ class Actual:
     prep_sessions: int = 0
     prep_tokens: dict | None = None
     prep_usd: float | None = None
+    budget: dict | None = None
+    budget_note: str | None = None
+    spec_finished: bool | None = None  # None: no commit says which requirements are finished
+
+    @property
+    def stopped(self) -> bool:
+        return bool(self.budget and self.budget["stops"])
 
     @property
     def total_usd(self) -> float:
@@ -130,9 +138,20 @@ class Actual:
                     "usd_p50": self.estimate["total"]["usd_p50"], "usd_p90": self.estimate["total"]["usd_p90"],
                     "calibration": self.estimate.get("calibration", {}).get("label")},
                 "estimate_note": self.estimate_note,
+                "budget": self.budget_dict(), "budget_note": self.budget_note, "spec_finished": self.spec_finished,
                 "outside": {"sessions": self.outside_sessions, "cost_usd": round(self.outside_usd, 4)},
                 "reviewers": {"sessions": self.reviewer_sessions, "cost_usd": round(self.reviewer_usd, 4)},
                 "ratio_to_p50": None if self.ratio is None else round(self.ratio, 3)}
+
+    def budget_dict(self) -> dict | None:
+        """The budget and how the build ended against it (budget-guard REQ-006)."""
+        if not self.budget:
+            return None
+        b, usd = self.budget, self.budget["budget_usd"]
+        return {"budget_usd": usd, "changes": b["changes"], "warnings": b["warnings"], "stops": b["stops"],
+                "stopped": self.stopped, "final_usd": round(self.cost_usd, 4),
+                "remaining_usd": round(max(0.0, usd - self.cost_usd), 4),
+                "overshoot_usd": round(max(0.0, self.cost_usd - usd), 4), "guard": b.get("spend")}
 
 
 def measure(spec: Spec, spec_path: Path, *, until: str | None = None, branch: str | None = None,
@@ -194,9 +213,30 @@ def measure(spec: Spec, spec_path: Path, *, until: str | None = None, branch: st
     rev_s, rev_usd = _totals(noet.run_report(cmd, window + ["--cwd", reviewer_dir()]))
     out_s = max(0, all_s - sessions - rev_s)
     out_usd = max(0.0, all_usd - cost - rev_usd)
+    budget, budget_note, finished = _budget(spec, spec_id, b, since, spec_path)
     return Actual(spec_id, spec.version, b, note, since, until, len(folders), sessions, partial, messages,
                   tokens, cost, models, saved, est_note, as_of, out_s, out_usd, rev_s, rev_usd, until_source,
-                  started, prep_s, prep_tok, prep_usd)
+                  started, prep_s, prep_tok, prep_usd, budget, budget_note, finished)
+
+
+def _budget(spec: Spec, spec_id: str, branch: str, since: str, spec_path: Path) -> tuple[dict | None, str | None, bool | None]:
+    """The approved budget, a note when it cannot be read, and whether every requirement is finished."""
+    repo = bud.find_repo(spec_path.resolve().parent)
+    if repo is None:
+        return None, None, None
+    done = bud.finished_requirements(repo, branch, bud.epoch(since) or 0.0)
+    finished = all(r.id in done for r in spec.requirements) if done else None
+    try:
+        st = bud.refresh(repo, bud.stem_for(spec_id, spec.version))
+        return (st.budget if st else None), None, finished
+    except bud.BudgetError:
+        return None, None, finished  # an id that cannot have a budget
+    except bud.Unavailable as e:
+        note = f"budget tracking is unavailable: {e}"
+        try:
+            return bud.read_budget(repo, bud.stem_for(spec_id, spec.version)), note, finished
+        except bud.Unavailable:
+            return None, note, finished
 
 
 def build_end(until: str | None, branch: str, since: str, cwd: Path) -> tuple[str | None, str]:
@@ -278,6 +318,7 @@ def to_markdown(a: Actual) -> str:
                      f"Estimate: {est.usd(e['usd_p50'])}–{est.usd(e['usd_p90'])}.")
     if a.estimate_note:
         lines.append(f"Estimate: {a.estimate_note}.")
+    lines += _budget_lines(a)
     if a.reviewer_sessions:
         lines += ["", f"spec-council's own reviewer calls since the lock: {est.usd(a.reviewer_usd)} in "
                   f"{a.reviewer_sessions} session(s). Not part of the build cost; the estimate shows them as overhead."]
@@ -293,6 +334,30 @@ def to_markdown(a: Actual) -> str:
     if not a.sessions:
         lines += ["", "No matching sessions yet: build on the spec's branch in this repository, then run this again."]
     return "\n".join(lines) + "\n"
+
+
+def _budget_lines(a: Actual) -> list[str]:
+    d = a.budget_dict()
+    lines = ["", "## Budget", ""] if d or a.budget_note else []
+    if d:
+        end = f"{est.usd(d['overshoot_usd'])} over" if d["overshoot_usd"] else f"{est.usd(d['remaining_usd'])} left"
+        lines.append(f"Final build spend {est.usd(d['final_usd'])} of the approved {est.usd(d['budget_usd'])}: {end}.")
+        lines += [f"- {c['at']}: " + (f"approved {est.usd(c['to'])}" if c["from"] is None else
+                                      f"{'raised' if c['action'] == 'raise' else 'changed'} from {est.usd(c['from'])} "
+                                      f"to {est.usd(c['to'])}") for c in d["changes"]]
+        lines += [f"- {w['at']}: warning at {w['level']}% ({est.usd(w['spend_usd'])} spent)" for w in d["warnings"]]
+        for s in d["stops"]:
+            lines.append(f"- {s['at']}: stopped at {est.usd(s['spend_usd'])}"
+                         + (f", continued at {s['cleared_at']}" if s.get("cleared_at") else ", not continued"))
+        if not d["stops"]:
+            lines.append("- The build was not stopped.")
+        g = d["guard"]
+        if g:
+            lines.append(f"- The guard counted {est.usd(g['usd'])} up to {g['updated_at']}"
+                         + (f", of which {est.usd(g['after_stop_usd'])} after the stop" if g["after_stop_usd"] else "") + ".")
+    if a.budget_note:
+        lines.append(f"Warning: {a.budget_note}.")
+    return lines
 
 
 # -- calibration --------------------------------------------------------------
@@ -329,6 +394,7 @@ def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_A
              "sizes": sizes, "tokens": a.total_tokens, "cost_usd": round(a.total_usd, 4),
              "prep_usd": None if a.prep_usd is None else round(a.prep_usd, 4), "build_usd": round(a.cost_usd, 4),
              "complete": a.prep_usd is not None,
+             "stopped": a.stopped, "spec_finished": a.spec_finished,
              "model": dominant,
              "date": datetime.now().astimezone().date().isoformat()}
     path = history_path()
@@ -340,9 +406,11 @@ def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_A
     hist["builds"] = builds
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(hist, indent=2) + "\n", encoding="utf-8")
-    mine = [b for b in builds if b.get("agent") == agent]
+    mine = [b for b in builds if b.get("agent") == agent and is_usable(b)]
+    left_out = "" if is_usable(entry) else (" This build was stopped before the spec was finished, so it is recorded "
+                                            "but not used for your figures.")
     msg = ("Replaced the earlier entry for this spec version. " if replaced else "") + \
-        f"Calibration history: {len(mine)} build(s) for {agent}."
+        f"Calibration history: {len(mine)} build(s) for {agent}." + left_out
     if len(mine) < est.MIN_PERSONAL_BUILDS:
         need = est.MIN_PERSONAL_BUILDS - len(mine)
         return msg + f" {need} more needed before estimates use your own figures; until then they stay on the defaults."
@@ -354,6 +422,14 @@ def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_A
     if (project / ".spec-council" / "calibration.json").is_file():
         note = " This project has its own .spec-council/calibration.json, which still takes precedence here."
     return msg + f" Personal table written to {out}; estimates now say '{est.calibration_label(table, used)}'." + note
+
+
+def is_usable(entry: dict) -> bool:
+    """A build stopped at its budget that never finished the spec says nothing about its full cost.
+
+    Entries from before budgets have neither field and are used as before.
+    """
+    return not entry.get("stopped") or entry.get("spec_finished") is True
 
 
 def is_complete(entry: dict) -> bool:
@@ -371,6 +447,7 @@ def personal_table(builds: list[dict], agent: str) -> dict:
     every increment are scaled by the same factors: P50 by the median ratio,
     P90 by the 90th-percentile ratio (never below the median).
     """
+    builds = [b for b in builds if is_usable(b)]
     complete = [b for b in builds if is_complete(b)]
     without = len(builds) - len(complete)
     if len(complete) >= est.MIN_PERSONAL_BUILDS:

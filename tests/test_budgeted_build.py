@@ -499,7 +499,7 @@ def test_req011_calibration_threshold_replace_and_personal_table(tmp_path, monke
     hist = json.loads((isolated_home / "calibration-history.json").read_text())
     assert len(hist["builds"]) == 5
     assert set(hist["builds"][0]) == {"spec", "version", "project", "agent", "sizes", "tokens",
-                                             "cost_usd", "prep_usd", "build_usd", "complete", "model", "date"}
+                                             "cost_usd", "prep_usd", "build_usd", "complete", "model", "date", "stopped", "spec_finished"}
     e = est.estimate(s.load(p), p, make_provider("mock", ""), project=repo)
     assert e.calibration == "calibrated on 5 of your builds (5 without preparation, may run low)"
     for r in e.rows:
