@@ -328,6 +328,7 @@ def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_A
     entry = {"spec": a.spec_id, "version": a.version, "project": _project_key(project), "agent": agent,
              "sizes": sizes, "tokens": a.total_tokens, "cost_usd": round(a.total_usd, 4),
              "prep_usd": None if a.prep_usd is None else round(a.prep_usd, 4), "build_usd": round(a.cost_usd, 4),
+             "complete": a.prep_usd is not None,
              "model": dominant,
              "date": datetime.now().astimezone().date().isoformat()}
     path = history_path()
@@ -346,12 +347,20 @@ def calibrate(a: Actual, project: Path | None = None, agent: str = est.DEFAULT_A
         need = est.MIN_PERSONAL_BUILDS - len(mine)
         return msg + f" {need} more needed before estimates use your own figures; until then they stay on the defaults."
     table = personal_table(mine, agent)
+    used = table["agents"][agent]
     out = est.home_dir() / "calibration.json"
     out.write_text(json.dumps(table, indent=2) + "\n", encoding="utf-8")
     note = ""
     if (project / ".spec-council" / "calibration.json").is_file():
         note = " This project has its own .spec-council/calibration.json, which still takes precedence here."
-    return msg + f" Personal table written to {out}; estimates now say 'calibrated on {len(mine)} of your builds'." + note
+    return msg + f" Personal table written to {out}; estimates now say '{est.calibration_label(table, used)}'." + note
+
+
+def is_complete(entry: dict) -> bool:
+    """Whether a history entry includes preparation (entries from before 0.7.0 do not)."""
+    if "complete" in entry:
+        return bool(entry["complete"])
+    return isinstance(entry.get("prep_usd"), (int, float))
 
 
 def personal_table(builds: list[dict], agent: str) -> dict:
@@ -362,6 +371,10 @@ def personal_table(builds: list[dict], agent: str) -> dict:
     every increment are scaled by the same factors: P50 by the median ratio,
     P90 by the 90th-percentile ratio (never below the median).
     """
+    complete = [b for b in builds if is_complete(b)]
+    without = len(builds) - len(complete)
+    if len(complete) >= est.MIN_PERSONAL_BUILDS:
+        builds, without = complete, 0  # enough comparable entries: leave out the ones without preparation
     default = est.default_table()
     agents = default["agents"]
     tab = agents[agent] if agent in agents else agents[est.DEFAULT_AGENT]
@@ -392,7 +405,8 @@ def personal_table(builds: list[dict], agent: str) -> dict:
 
     models = [b["model"] for b in builds if b.get("model")]
     model = max(set(models), key=models.count) if models else tab["model"]
-    agent_tab = {"model": model, "builds": len(builds), "sizes": {s: scale(e) for s, e in sizes.items()},
+    agent_tab = {"model": model, "builds": len(builds), "without_preparation": without,
+                 "sizes": {s: scale(e) for s, e in sizes.items()},
                  "factors": {"p50": factors50, "p90": factors90}}
     if base:
         agent_tab["base"] = scale(base)

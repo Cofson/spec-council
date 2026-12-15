@@ -84,7 +84,11 @@ def calibration_label(table: dict, agent_tab: dict) -> str:
     if source == "default":
         return "uncalibrated: based on default figures, not your history"
     if source == "personal":
-        return f"calibrated on {agent_tab.get('builds', 0)} of your builds"
+        label = f"calibrated on {agent_tab.get('builds', 0)} of your builds"
+        without = agent_tab.get("without_preparation", 0)
+        if without:
+            label += f" ({without} without preparation, may run low)"
+        return label
     return f"custom table ({source})"
 
 

@@ -2,6 +2,15 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.7.1] - 2026-12-15
+
+Defaults from five builds. Spec: `specs/estimate-defaults-five-builds.md`.
+
+### Changed
+- **New default figures from five real builds** (Opus 5.5, $0.44–$1.02). A leave-one-out comparison of four models (fixed price 56%, per-requirement count 87%, size-weighted 41%, base + per-M 20% worst-case error) showed that XS and S requirements add almost nothing to a build session while M requirements add about $0.10. Base is now about $0.46, XS $0.005, S $0.01, M $0.10; L and XL are extrapolated. All five builds are within 25%; under 0.7.0 the worst was 24% and the error grew with many small requirements. (REQ-001)
+- **History entries say whether preparation was measured** (`complete`); older entries count as complete only with a numeric `prep_usd`. (REQ-002)
+- **The personal table prefers complete entries**: with five or more, only those are used; otherwise all are used and the label says how many lack preparation ("may run low"). (REQ-003)
+
 ## [0.7.0] - 2026-12-15
 
 Estimate model v2, from three real builds (macOS, Claude Code, Opus 5.5). Spec: `specs/estimate-model-v2.md`.
