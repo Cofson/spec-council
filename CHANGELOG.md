@@ -2,6 +2,23 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.11.0] - 2026-12-15
+
+JSON contract for apps built on spec-council. Spec: `specs/json-contract.md`.
+
+### Added
+- `docs/json-contract.md`: the public, versioned interface for apps (such as the Noetivus app). Every JSON document has `kind`, `schema_version` (1) and `tool_version`; errors with `--json` come back as `spec-council-error` documents. (REQ-001, REQ-005)
+- `draft --json`, with the codes `exists` and `draft_failed`. (REQ-002)
+- `lint --json` and `lock --json`. (REQ-003)
+- New read commands: `specs`, `show <id or file>` and `calibration`, each with `--json`. (REQ-004)
+
+### Changed
+- `estimate --json` and `actual --json` also include `tool_version` and `saved`.
+- The data behind the dashboard moved to `inventory.py`, so the JSON commands and the dashboard share it. The dashboard is marked as moving to the Noetivus app.
+
+### Fixed
+- File names from titles keep accented letters as their base letter (`praćenje` → `pracenje`, `đ` → `dj`) instead of dropping them (`pra-enje`).
+
 ## [0.10.0] - 2026-12-15
 
 Budget guard. Spec: `specs/budget-guard.md`.

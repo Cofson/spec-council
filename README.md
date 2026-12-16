@@ -274,7 +274,26 @@ spec-council guard uninstall
 
 **Limits.** It guards against mistakes, not against an agent that deliberately works around it. Spend on other branches is not tracked. Claude Code writes transcripts with a short delay and may not write every model call to them; what is missing is not counted. A budget has no "close" command: the guard applies on the spec's branch until you uninstall it. Its files, and `guard uninstall`, stay off limits to the agent on other branches too. The hooks contain the path of this copy of spec-council, so run `guard install` again after updating the plugin.
 
+## For apps: JSON contract
+
+spec-council is tooling: it has no product UI of its own (the built-in dashboard below is moving to the separate Noetivus app). Apps drive it as a subprocess in the project folder and read one JSON document from stdout:
+
+```bash
+spec-council specs --json              # every spec with stage, estimate, actual
+spec-council show <id> --json          # one spec: sized requirements, open questions, estimate, actual
+spec-council calibration --json        # recorded builds against the table in use
+spec-council draft "..." --json        # write a spec (one or two model calls)
+spec-council lint specs/x.md --json
+spec-council lock specs/x.md --json
+spec-council estimate specs/x.md --json
+spec-council actual specs/x.md --json
+```
+
+Every document has `kind`, `schema_version` and `tool_version`. Errors come back as `spec-council-error` with a non-zero exit. Fields can be added within a schema version, but never removed or renamed. The full contract, with every field and exit code, is in [docs/json-contract.md](docs/json-contract.md).
+
 ## Dashboard
+
+> Moving: the dashboard is being replaced by the Noetivus app, which builds on the JSON contract above. `serve` stays until the app covers it.
 
 ```bash
 spec-council serve            # http://127.0.0.1:8765/

@@ -198,8 +198,18 @@ def lock(text: str, today: date | None = None, now: datetime | None = None,
     return new_text, parse(new_text)
 
 
+# Letters that Unicode does not decompose into a base letter plus a mark.
+_TRANSLIT = str.maketrans({"đ": "dj", "Đ": "Dj", "ß": "ss", "æ": "ae", "Æ": "Ae", "ø": "o", "Ø": "O",
+                           "œ": "oe", "Œ": "Oe", "ł": "l", "Ł": "L", "þ": "th", "ı": "i"})
+
+
 def slugify(title: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    """ASCII file name from a title: 'Praćenje đaka' -> 'pracenje-djaka' (accents kept as base letters)."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", title.translate(_TRANSLIT))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return slug or "spec"
 
 
