@@ -62,13 +62,7 @@ Run these steps in order. Stop where it says stop.
 
    In the same question, ask for the **budget**: the most this build may spend (default: the P90 figure). When they agree:
 
-   - If `.claude/settings.local.json` has no `spec-council ... guard hook` entries, offer to install the guard. It tracks the spend live, warns at 50% and 80%, and stops the build at the budget:
-
-     ```bash
-     spec-council guard install
-     ```
-
-     If the hooks do not take effect in this session, ask the user to restart Claude Code in the project root and continue with `/spec-council:implement`. If they do not want the guard, say clearly that nothing will track or stop the build.
+   - The budget guard (live tracking that stops the build at the budget) is optional and changes the user's Claude Code settings, so this edition never installs it. If `.claude/settings.local.json` has no `spec-council ... guard hook` entries, tell the user that nothing will track or stop the build, and that they can install the guard themselves from their own terminal by following the README (https://github.com/cofson/spec-council#budget-guard-stay-within-an-approved-budget). Continue only after they answer.
    - Set the budget as a literal amount in dollars, as one plain command (the guard asks the user to confirm it; it refuses `p50` and `p90` from you):
 
      ```bash
