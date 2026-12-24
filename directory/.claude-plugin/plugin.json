@@ -1,0 +1,19 @@
+{
+  "name": "spec-council",
+  "version": "0.11.0",
+  "description": "Spec-first workflow for coding agents: draft a spec from plain English, review it with several agents, lock it, estimate what it will cost to build, implement against it, check that the code matches it, and compare the real cost with the estimate. Needs the spec-council CLI (Python 3.11+).",
+  "author": {
+    "name": "Filip Dimitrijević",
+    "url": "https://github.com/cofson"
+  },
+  "repository": "https://github.com/cofson/spec-council",
+  "license": "Apache-2.0",
+  "keywords": [
+    "specs",
+    "spec-driven",
+    "code-review",
+    "requirements",
+    "multi-agent"
+  ],
+  "icon": "icon.png"
+}
