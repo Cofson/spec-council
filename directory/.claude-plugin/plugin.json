@@ -15,5 +15,9 @@
     "requirements",
     "multi-agent"
   ],
-  "icon": ".claude-plugin/icon.png"
+  "icon": ".claude-plugin/icon.png",
+  "homepage": "https://github.com/cofson/spec-council",
+  "documentationUrl": "https://github.com/cofson/spec-council/blob/directory-plugin/directory/README.md#readme",
+  "supportUrl": "https://github.com/cofson/spec-council/issues",
+  "privacyPolicyUrl": "https://github.com/cofson/spec-council/blob/directory-plugin/directory/README.md#data-and-privacy"
 }

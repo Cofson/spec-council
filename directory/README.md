@@ -29,3 +29,19 @@ before it runs each `spec-council` or `git` command. The `benchmark` skill is on
 it runs test cases that ship with it.
 
 License: Apache-2.0.
+
+## Data and privacy
+
+The plugin itself collects nothing and sends nothing anywhere: it has no server, no telemetry and no account.
+The skills run the `spec-council` CLI on your machine, which reads your spec files and your git diff and writes
+results under `runs/` in your project.
+
+Where your spec or diff goes depends on the reviewer you configure:
+
+- By default (no `.spec-council.toml`), reviewers run through your local Claude Code CLI, under your own Claude account.
+- If you set an API provider in `.spec-council.toml` (`anthropic`, `openai` or `gemini`), the CLI sends the spec,
+  and for `check` the diff, to that provider's API with your own key. That provider's terms and retention apply.
+
+Cost reports (`estimate`, `actual`) read Claude Code's local transcripts on your machine and stay local.
+
+Support and bug reports: https://github.com/cofson/spec-council/issues
