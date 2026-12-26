@@ -4,3 +4,7 @@ __pycache__/
 .pytest_cache/
 runs/
 .env
+
+# Python build output
+build/
+dist/
