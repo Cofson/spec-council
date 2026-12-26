@@ -11,20 +11,20 @@ stop_on_consensus = true
 name = "Security reviewer"
 role = "Find security, privacy and abuse risks. Think like an attacker."
 provider = "anthropic"
-model = "claude-sonnet-4-5"
+model = "claude-sonnet-5-6"
 
 [[agents]]
 name = "Implementer"
 role = "Check that an engineer could build this without guessing. Flag vague requirements."
 provider = "openai"
-model = "gpt-4o"
+model = "gpt-6.2-sol"
 
 [[agents]]
 name = "Skeptic"
 role = "Challenge assumptions, look for missing edge cases and contradictions."
 provider = "gemini"
-model = "gemini-2.0-flash"
+model = "gemini-3.8-flash"
 
 [editor]
 provider = "anthropic"
-model = "claude-sonnet-4-5"
+model = "claude-sonnet-5-6"

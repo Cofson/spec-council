@@ -169,7 +169,7 @@ def test_provider_errors_do_not_leak_keys(monkeypatch):
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     with pytest.raises(ProviderError) as e:
-        make_provider("gemini", "gemini-2.0-flash").complete("s", "p")
+        make_provider("gemini", "gemini-3.8-flash").complete("s", "p")
     assert "secret-gemini-key-123" not in str(e.value)
     assert "key=" not in seen["url"]
     assert seen["headers"].get("X-goog-api-key") == "secret-gemini-key-123"
