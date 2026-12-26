@@ -1,5 +1,7 @@
 # spec-council
 
+[![tests](https://github.com/Cofson/spec-council/actions/workflows/tests.yml/badge.svg)](https://github.com/Cofson/spec-council/actions/workflows/tests.yml) [![license](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Spec-first workflow for coding agents. Describe what to build in plain English (or write the spec yourself), let several LLM reviewers attack it, lock the approved version, **see what it will cost in tokens before any code is written**, implement against it, check whether the code change actually does what the spec asks and nothing else, then see what the build really cost.
 
 > **The question it answers:** Did we build what we meant, and what will it cost?
@@ -273,11 +275,11 @@ stop_on_consensus = true
 name = "Security reviewer"
 role = "Find security, privacy and abuse risks. Think like an attacker."
 provider = "anthropic"          # anthropic | openai | gemini | claude-cli | mock
-model = "claude-sonnet-4-5"
+model = "claude-sonnet-5-6"
 
 [editor]
 provider = "anthropic"
-model = "claude-sonnet-4-5"
+model = "claude-sonnet-5-6"
 
 [check]
 mode = "council"                # every agent votes; "single" uses one model
@@ -330,4 +332,4 @@ spec-council and noetivus also work together: spec-council estimates a build, no
 
 Apache License 2.0, see [LICENSE](LICENSE). Earlier releases were published under the MIT License and remain available under those terms.
 
-Built by [Filip Dimitrijević](https://github.com/Cofson).
+Built by [Filip Dimitrijević](https://github.com/Cofson). See also [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

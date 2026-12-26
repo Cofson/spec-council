@@ -121,7 +121,8 @@ class AnthropicProvider(Provider):
             "https://api.anthropic.com/v1/messages",
             {
                 "model": self.model,
-                "max_tokens": 4096,
+                # Current Claude models always think, and thinking counts toward this limit.
+                "max_tokens": 16000,
                 "system": system,
                 "messages": [{"role": "user", "content": prompt}],
             },
