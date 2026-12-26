@@ -2,6 +2,12 @@
 
 Spec-first workflow for coding agents. Describe what to build in plain English (or write the spec yourself), let several LLM reviewers attack it, lock the approved version, **see what it will cost in tokens before any code is written**, implement against it, check whether the code change actually does what the spec asks and nothing else, then see what the build really cost.
 
+> **The question it answers:** Did we build what we meant, and what will it cost?
+>
+> Part of a [set of open-source tools](https://github.com/Cofson) for checking the work before you trust it.
+
+**Status:** early (0.x). Estimates are calibrated for Claude Code only; reviews and checks also run from other MCP clients.
+
 ```mermaid
 flowchart LR
     A[draft: plain English<br/>or new: template] --> B[review: agents critique,<br/>editor proposes revision]
@@ -98,86 +104,17 @@ Each check took under a minute.
 
 ## Benchmark
 
-How accurate is `check`? `spec-council benchmark` (or `/spec-council:benchmark` in Claude Code) runs bundled cases with known answers through your reviewers and reports:
+How accurate is `check`? `spec-council benchmark` (or `/spec-council:benchmark` in Claude Code) runs bundled cases with known answers through your reviewers. Results from 13 December 2026, three reviewers through Claude Code on Opus 5.5:
 
-| Metric | Meaning |
-|---|---|
-| Accuracy | Requirement statuses that match the expected answer |
-| Gap recall | Planted gaps not reported as covered |
-| False alarms | Implemented requirements reported as missing or partial |
-| Scope recall | Planted out-of-scope changes that were reported |
-| Scope noise | Forbidden topics wrongly flagged as out-of-scope |
+| Set | Runs | Accuracy | Planted gaps caught | False alarms |
+|---|---|---|---|---|
+| Basic: small cases in Python, JavaScript and Go | 2 | 100% (30/30) | 100% (10/10) | 0% (0/18) |
+| Hard: 10 multi-file cases, original answer key | 3 | 94% (30/32) | 100% (11/11) | 10% (2/19) |
+| Hard: same answers, corrected key | 3 | 100% (32/32) | 100% (11/11) | 0% (0/17) |
 
-The basic set (`benchmarks/check/`, the default) covers Python, JavaScript and Go, and includes traps:
-- comments that cite every requirement ID while the code does nothing;
-- a complete implementation with no IDs at all;
-- weak randomness behind a "secure token";
-- changes that touch a non-goal.
+The key was corrected after a look at the two "false alarms": in both, the reviewers had found a real weakness. The hard set also produced one noisy scope finding, which stays counted. The cases and the expected answers come from one author, so read this as direction, not as a precise rate.
 
-A reviewer that only greps for IDs (the offline mock) scores 23% accuracy.
-
-**First results** (13 Dec 2026; default config: three reviewers through Claude Code, Opus 5.5; two runs):
-
-| Metric | Run 1 | Run 2 |
-|---|---|---|
-| Accuracy | 100% (30/30) | 100% (30/30) |
-| Gap recall | 100% (10/10) | 100% (10/10) |
-| False alarms | 0% (0/18) | 0% (0/18) |
-| Scope recall | 100% (3/3) | 100% (3/3) |
-| Scope noise | 0 | 0 |
-| Time | 184 s | 175 s |
-
-Only one answer differed between the runs: case 02, REQ-001 came back covered in run 1 and partial in run 2. Both are accepted.
-
-Read these numbers with care:
-- **The set is too easy to separate good from great.** The cases are small (10–30 lines), the gaps are clear-cut, and the same author wrote the cases and their expected answers. A perfect score here means `check` handles the basics without false alarms. It does not mean `check` is always right.
-- 5 of the 30 requirements accept either of two statuses.
-
-### Hard set
-
-`spec-council benchmark --set hard` (or `--set all` for both) runs 10 harder cases. Most diffs span several files, include tests that pass despite the bug, and plant one or two subtle problems:
-
-| Case | Planted problem |
-|---|---|
-| h01 | Window boundary uses `>` where the spec says "60 seconds or more"; the test only checks 61 s |
-| h02 | Limiter supports per-user keys, but the middleware passes the client IP |
-| h03 | Validator exists and is used on create, never called on update |
-| h04 | Expiry logic is right, but `TTL = 30` is minutes compared with seconds |
-| h05 | `limit=0` is accepted, and `total` counts every customer's orders |
-| h06 | Idempotency fingerprint is stored but never compared; also adds metrics (a non-goal) |
-| h07 | Audit entry omits the old role; login is modified (a non-goal) |
-| h08 | **No bug:** a larger, correct TTL-LRU cache, to check that working code isn't flagged |
-| h09 | A refactor deletes email normalisation; only the removed lines show it |
-| h10 | Go flag store: map written from HTTP handlers without a mutex |
-
-Every planted problem is explained in the case's `expected.json` (`why`), so anyone can audit the expected answers, and the report repeats the explanation next to every miss. For every miss, false alarm and noisy item, the report also quotes the reviewers' votes, notes and evidence. A false alarm can then be judged on its merits: sometimes the reviewers found a real weakness and the expected answer was too strict. **Results** (13 Dec 2026; three reviewers through Claude Code, Opus 5.5; three runs, identical every time):
-
-| Metric | Original answer key | After review |
-|---|---|---|
-| Accuracy | 94% (30/32) | 100% (32/32) |
-| Gap recall | 100% (11/11) | 100% (11/11) |
-| False alarms | 10% (2/19) | 0% (0/17) |
-| Scope recall | 100% (2/2) | 100% (2/2) |
-| Scope noise | 1 | 1 |
-| Time per run | ~4–5 min | |
-
-**Every planted bug was caught, in all three runs.** That includes the boundary off-by-one, the IP-instead-of-user key, the uncalled validator, the minutes/seconds TTL, the refactor that deleted normalisation (visible only in removed lines) and the Go data race.
-
-**The two "false alarms" were the reviewers being right.** Both flagged a REQ-001 the answer key marked as covered:
-- **h02:** keying by IP lets one user exceed 1000 requests/hour from several IPs, and makes users behind one NAT share a quota.
-- **h06:** two *concurrent* requests with the same idempotency key both miss the cache and **both charge the card**. Nobody planted this defect; the reviewers found it.
-
-The answer key now accepts "partial" for both, and `review_notes` in each case's `expected.json` records why. The "after review" column applies the corrected key to the same recorded answers; nothing was re-run to get it.
-
-**The one noisy item stays counted.** In h05, the default `order_by(created_at desc)` was flagged as touching the "No sorting" non-goal, which meant no user-selectable sorting.
-
-These are still 10 cases written by one author, so read the numbers as strong direction rather than a precise rate. A planted bug that the reviewers missed would be the most useful thing to add next.
-
-```bash
-spec-council benchmark --out runs/benchmark.md --json runs/benchmark.json
-```
-
-Ten cases show direction, not a precise rate, and model answers vary between runs. Add your own cases as folders with `spec.md`, `change.diff` and `expected.json`, and point `--cases` at them.
+Every case, the planted bugs, the metrics and how to add your own cases: [docs/benchmark.md](docs/benchmark.md).
 
 ## Install
 
@@ -195,7 +132,7 @@ Each skill pre-approves the commands it needs in `allowed-tools`, so Claude Code
 ### As a CLI
 
 ```bash
-pip install git+https://github.com/cofson/spec-council
+pip install git+https://github.com/Cofson/spec-council
 # or, from a clone: pip install -e .
 
 # Offline demo, no API keys
@@ -235,7 +172,7 @@ In Claude Code, `/spec-council:build "<description>"` runs these steps and **sto
 > | Base | Build session (once) | - | setup, reading the relevant code, tests, commits | 515k–1.3M | $0.46–$1.15 |
 > | REQ-002 | Users paste a long URL and get a short code. | S | one endpoint and its tests | 11k–28k | $0.01–$0.02 |
 
-The report also shows spec-council's own overhead (a review and a check, averaged from your past runs), and, if [noetivus](https://github.com/cofson/noetivus) is installed, a **Your spending** section: your top three noetivus recommendations from the last 30 days, scaled to this build as upper bounds. Every estimate is saved to `runs/estimates/<id>-v<version>.json` with the spec's requirements hash; `--json` prints it.
+The report also shows spec-council's own overhead (a review and a check, averaged from your past runs), and, if [noetivus](https://github.com/Cofson/noetivus) is installed, a **Your spending** section: your top three noetivus recommendations from the last 30 days, scaled to this build as upper bounds. Every estimate is saved to `runs/estimates/<id>-v<version>.json` with the spec's requirements hash; `--json` prints it.
 
 **Calibration, honestly.** The default figures come from five real builds on Claude Code with Opus 5.5 (December 2026): two small CLI apps, a wc-like script, a CSV export in an existing Node.js repository and JS/TS import following in an existing Python repository, $0.44–$1.02 each. A leave-one-out comparison of four models chose the shape: a session base of about $0.46, XS and S requirements adding almost nothing, and about $0.10 per M requirement; the defaults are within 25% of all five builds. Every estimate still says *"uncalibrated: based on default figures, not your history"*, and L, XL and larger repositories are not represented yet. (An earlier version priced every requirement as separate work and came out 12–25× too high.) Your own data replaces the defaults:
 
@@ -322,7 +259,7 @@ The page reads JSON endpoints that other tools can use too:
 
 `spec-council mcp` runs an MCP server over stdio, with the tools `spec_draft`, `spec_new`, `spec_lint`, `spec_lock`, `spec_check` and `spec_review`.
 
-**Install it once:** `pip install git+https://github.com/cofson/spec-council`, Python 3.11+.
+**Install it once:** `pip install git+https://github.com/Cofson/spec-council`, Python 3.11+.
 
 **Cursor** (`.cursor/mcp.json` in the project):
 
@@ -395,6 +332,22 @@ pytest
 
 Inspired by [adversarial-spec](https://github.com/zscole/adversarial-spec) by zscole, a Claude Code plugin where several LLMs debate a spec until they agree. spec-council is an independent implementation that adds configurable reviewer roles, a separate editor step, per-round output, spec locking and a compliance check of code against the spec.
 
+## The toolset
+
+Five separate tools with one idea behind them: check the work before you trust it. Each shows its evidence, says what it does not know, and leaves the decision to a person.
+
+| Tool | Question it answers | What it does |
+|---|---|---|
+| **spec-council** (this repository) | Did we build what we meant, and what will it cost? | Turns an idea into a reviewed, locked spec, estimates the build, then checks the code against it |
+| [code-council](https://github.com/Cofson/code-council) | What is wrong with this code? | Several AI reviewers with narrow roles, one merged report |
+| [noetivus](https://github.com/Cofson/noetivus) | Where do the tokens and money go, and did a change help? | Local Claude Code cost report with before/after comparison |
+| [pq-council](https://github.com/Cofson/pq-council) | Who is ready for quantum computers, and what is the evidence? | Post-quantum readiness of crypto networks and financial institutions |
+| [launch-risk-radar](https://github.com/Cofson/launch-risk-radar) | What is known, and not known, about this new token? | Self-hosted research scanner for token launches |
+
+spec-council and noetivus also work together: spec-council estimates a build, noetivus measures what it really cost.
+
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE). Earlier releases were published under the MIT License and remain available under those terms.
+
+Built by [Filip Dimitrijević](https://github.com/Cofson).
