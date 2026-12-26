@@ -87,6 +87,27 @@ Errors:
 | 1 | `draft_failed` | Still invalid after one repair; `problems`, `saved` (the last answer, under `runs/`) and `usage` |
 | 1 | — | Any other error (provider, config) |
 
+### `answer <spec> --answers FILE --json`
+
+Folds answers to a draft's open questions into the spec with **one or two model calls** (the config's editor). The spec file is rewritten in place. Its frontmatter is kept, and it stays a draft with the same version. `--answers` is a JSON file, or `-` for stdin, in either form:
+
+```json
+[{"question": "Should it read stdin?", "answer": "Yes, when no file is given."}]
+{"Should it read stdin?": "Yes, when no file is given."}
+```
+
+Every question must be one of the spec's open questions, word for word. Empty answers are skipped.
+
+| Field | Meaning |
+|---|---|
+| `file`, `id`, `status`, `version` | The updated spec |
+| `answered` | How many answers were applied |
+| `requirements[]` | `{id, text, criteria: [string]}` after the change |
+| `open_questions` | The questions still open |
+| `attempts`, `usage` | As for `draft` |
+
+Errors: exit 1 with `code: "draft_failed"`, `problems`, `saved` (under `runs/`) and `usage` when the revised spec is still invalid after one repair; the spec file is then not changed. Exit 1 without a code for a locked spec, a question that is not open, or bad JSON.
+
 ### `lint <spec> --json [--strict]`
 
 `file`, `id`, `status`, `version`, `requirements` (count), `errors`, `warnings`, `findings[]` (`{level: "error" | "warning", message, line}`). Exit 1 when there are errors (or warnings with `--strict`), else 0. The document is printed either way.
@@ -94,6 +115,26 @@ Errors:
 ### `lock <spec> --json`
 
 `file`, `id`, `version` (the new one), `requirements` (count), `locked_hash`, `branch`, `locked_at_time`. Exit 0.
+
+### `budget <spec> [--set USD | --raise USD] --json`
+
+Reads or sets the approved budget of a build. `--set` also accepts `p50` or `p90` from the saved estimate. Kind `spec-council-budget`:
+
+| Field | Meaning |
+|---|---|
+| `file`, `id`, `stem` | The spec and its budget's name (`<id>-v<version>`) |
+| `state` | `none` (no budget yet), `ok`, `warned` or `stopped` |
+| `budget_usd`, `spent_usd`, `forecast_usd` | Approved amount, spend counted so far, forecast for the whole build (`null` without a usable estimate) |
+| `finished`, `requirements` | IDs of finished requirements (commits with a `Spec-Finished:` trailer) and the total number |
+| `branch`, `since`, `stopped_at` | The branch and start time being tracked, and when the guard stopped the build (`null` if it has not) |
+| `guard_installed` | Whether the hooks are installed in this repository |
+| `message` | What `--set` or `--raise` did, else `null` |
+
+With `state: "none"` only `file`, `id`, `stem`, `state` and `guard_installed` are present. If tracking is unavailable (a damaged budget file), the result is an error with `code: "unavailable"`, and `--set` repairs it.
+
+### `guard install | uninstall | status --json`
+
+Kind `spec-council-guard`: `action`, `installed` (after the action), `repository` (its top folder) and, for install and uninstall, `message`. Claude Code reads the hooks when a session starts, so after install, start a new session.
 
 ### `estimate <spec> --json`
 

@@ -276,47 +276,27 @@ spec-council guard uninstall
 
 ## For apps: JSON contract
 
-spec-council is tooling: it has no product UI of its own (the built-in dashboard below is moving to the separate Noetivus app). Apps drive it as a subprocess in the project folder and read one JSON document from stdout:
+spec-council is tooling: it has no product UI of its own; the Noetivus app is built on it. Apps drive it as a subprocess in the project folder and read one JSON document from stdout:
 
 ```bash
 spec-council specs --json              # every spec with stage, estimate, actual
 spec-council show <id> --json          # one spec: sized requirements, open questions, estimate, actual
 spec-council calibration --json        # recorded builds against the table in use
 spec-council draft "..." --json        # write a spec (one or two model calls)
+spec-council answer specs/x.md --answers - --json   # fold answers to open questions into the draft
 spec-council lint specs/x.md --json
 spec-council lock specs/x.md --json
 spec-council estimate specs/x.md --json
 spec-council actual specs/x.md --json
+spec-council budget specs/x.md --set p90 --json     # approve a budget; or no --set to read it
+spec-council guard install --json                   # or uninstall / status
 ```
 
 Every document has `kind`, `schema_version` and `tool_version`. Errors come back as `spec-council-error` with a non-zero exit. Fields can be added within a schema version, but never removed or renamed. The full contract, with every field and exit code, is in [docs/json-contract.md](docs/json-contract.md).
 
-## Dashboard
+## Web UI
 
-> Moving: the dashboard is being replaced by the Noetivus app, which builds on the JSON contract above. `serve` stays until the app covers it.
-
-```bash
-spec-council serve            # http://127.0.0.1:8765/
-```
-
-With the plugin only (no pip install), run the plugin's launcher in a terminal in the project folder: `~/.claude/plugins/cache/cofson/spec-council/<version>/scripts/spec-council serve`.
-
-A local, read-only web page over the files spec-council already writes:
-
-- **Specs**: every `specs/*.md` with its stage (draft, locked, estimated, built), size classes, P50/P90, actual cost and actual ÷ P50. Click a spec for its requirements with sizes and costs, the session base, and the actual cost split into preparation and build, with outside-repository and reviewer spend.
-- **Calibration**: every build in `~/.spec-council/calibration-history.json` against what the table in use now predicts for its size classes, the error per build, the mean absolute error, and a chart.
-- **Spending**: runs noetivus when you open it (last 7, 30 or 90 days): cost by token type and by model, and noetivus's recommendations.
-
-It listens on `127.0.0.1` only (`--host` to change, with a warning), serves GET requests only, writes no files and calls no model. The page is one HTML file with no outside requests. Options: `--port`, `--project`, `--noetivus`.
-
-The page reads JSON endpoints that other tools can use too:
-
-| Endpoint | Returns |
-|---|---|
-| `/api/specs` | `{project, specs: [{id, file, title, status, version, requirements, lint_errors, stage, estimate, actual}]}`; a spec that cannot be read has `error` instead |
-| `/api/specs/<id>` | The spec with `requirements` (size, P50, P90), `estimate` (base, economy, calibration) and the saved `actual`; 404 if unknown |
-| `/api/calibration` | `{source, label, model, builds: [{spec, sizes, prep_usd, build_usd, actual_usd, predicted_p50, error}], mean_abs_error}` |
-| `/api/spending?days=N` | N = 7, 30 or 90: `{total_usd, buckets, models, recommendations}`, or `{error}` when noetivus is missing or fails |
+spec-council has no web UI of its own. The `serve` dashboard of 0.9–0.11 was removed in 0.12.0. The product people use is the **Noetivus app**, a separate application on top of spec-council and noetivus. It drives spec-council only through the JSON contract above, from drafting a spec, through answering its open questions, locking, estimating and approving a budget, to starting the build in Claude Code and measuring what it cost.
 
 ## Use from Cursor, Codex and other MCP clients
 

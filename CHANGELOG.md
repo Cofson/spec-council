@@ -2,6 +2,19 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
+## [0.12.0] - 2026-12-26
+
+What the Noetivus app needs to take a spec from draft to build, and the removal of spec-council's own dashboard. Spec: `specs/app-flow-support.md`.
+
+### Added
+- `answer <spec> --answers FILE [--json]`: folds answers to a draft's open questions into the spec with one model call (two with a repair), keeping its frontmatter and version. (REQ-001)
+- `budget --json`: the approved budget, spend, forecast, finished requirements, state and whether the guard is installed. (REQ-002)
+- `guard install | uninstall --json` and a new `guard status`. (REQ-003)
+
+### Removed
+- `serve` and its web page (`server.py`, `web/`): the web UI lives in the Noetivus app. The data functions stay in `inventory.py` behind `specs`, `show` and `calibration`. (REQ-004)
+- The stray `build/lib/` copy of the package from 0.6.0; `build/` and `dist/` are now ignored. (REQ-005)
+
 ## [0.11.0] - 2026-12-15
 
 JSON contract for apps built on spec-council. Spec: `specs/json-contract.md`.
