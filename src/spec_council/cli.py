@@ -13,9 +13,10 @@
     spec-council actual specs/x.md                what the build really cost (needs noetivus)
     spec-council budget specs/x.md --set 1.50     approve a budget for the build; without options, show it
     spec-council guard install                    track the budget live in Claude Code and stop at the limit
+    spec-council answer specs/x.md --answers a.json  fold answers to open questions into a draft
     spec-council specs | show <id> | calibration  what spec-council knows about the project
 
-Add --json to draft, lint, lock, specs, show, calibration, estimate and actual for
+Add --json to draft, answer, lint, lock, specs, show, calibration, estimate, actual, budget and guard for
 machine-readable output (docs/json-contract.md): apps such as Noetivus build on it.
 """
 
@@ -89,15 +90,27 @@ def main(argv: list[str] | None = None) -> int:
     change = budget.add_mutually_exclusive_group()
     change.add_argument("--set", dest="set_to", metavar="USD", help="Approve this budget, or p50 / p90 from the estimate")
     change.add_argument("--raise", dest="raise_by", metavar="USD", help="Increase the budget by this amount")
+    budget.add_argument("--json", action="store_true", help=JSON_HELP)
 
     guard = sub.add_parser("guard", help="Claude Code hooks that track the budget and stop the build", allow_abbrev=False)
     actions = guard.add_subparsers(dest="action", required=True)
-    actions.add_parser("install", help="Add the hooks and the status line to .claude/settings.local.json")
-    actions.add_parser("uninstall", help="Remove what install added")
+    g_install = actions.add_parser("install", help="Add the hooks and the status line to .claude/settings.local.json")
+    g_install.add_argument("--json", action="store_true", help=JSON_HELP)
+    g_uninstall = actions.add_parser("uninstall", help="Remove what install added")
+    g_uninstall.add_argument("--json", action="store_true", help=JSON_HELP)
+    g_status = actions.add_parser("status", help="Whether the budget guard is installed in this repository")
+    g_status.add_argument("--json", action="store_true", help=JSON_HELP)
     hook = actions.add_parser("hook", help="(run by Claude Code)")
     hook.add_argument("event")
     line = actions.add_parser("statusline", help="(run by Claude Code)")
     line.add_argument("--wrap", help="The status line it replaced, encoded by install")
+
+    answer = sub.add_parser("answer", help="Fold answers to a draft's open questions into the spec (one model call)")
+    answer.add_argument("spec", type=Path)
+    answer.add_argument("--answers", required=True, metavar="FILE",
+                        help='JSON: [{"question": "...", "answer": "..."}] or {"question": "answer"}; "-" reads stdin')
+    answer.add_argument("--config", type=Path, help=CONFIG_HELP + " (the [editor] revises the spec)")
+    answer.add_argument("--json", action="store_true", help=JSON_HELP)
 
     lint = sub.add_parser("lint", help="Check a spec's structure (IDs, criteria, non-goals)")
     lint.add_argument("spec", type=Path)
@@ -152,12 +165,6 @@ def main(argv: list[str] | None = None) -> int:
     mcp = sub.add_parser("mcp", help="Run an MCP server over stdio (for Cursor, Codex, Claude Desktop, ...)")
     mcp.add_argument("--config", type=Path, help=CONFIG_HELP)
     mcp.add_argument("--root", type=Path, help="Project folder the tools may use (default: current folder)")
-
-    serve = sub.add_parser("serve", help="Local read-only web dashboard: specs, estimates, actual costs, calibration")
-    serve.add_argument("--host", default="127.0.0.1", help="Address to listen on (default: 127.0.0.1, this machine only)")
-    serve.add_argument("--port", type=int, default=8765, help="Port (default: 8765)")
-    serve.add_argument("--project", type=Path, default=Path("."), help="Project folder (default: current folder)")
-    serve.add_argument("--noetivus", help="noetivus folder or script, for the spending view (else NOETIVUS_PATH, else `noetivus` on PATH)")
 
     args = parser.parse_args(argv)
     try:
@@ -336,25 +343,45 @@ def cmd_budget(args) -> int:
     from . import guard
 
     spec = _load(args.spec)
+    as_json = getattr(args, "json", False)
+    message = None
     try:
         if args.set_to is not None or args.raise_by is not None:
             if args.set_to is not None:
                 st, message = bud.set_budget(spec, args.spec, args.set_to)
             else:
                 st, message = bud.raise_budget(spec, args.spec, args.raise_by)
-            print(message)
             repo = bud.find_repo(args.spec.resolve().parent)
-            if not guard.installed(repo.top):
-                print("Warning: the budget guard is not installed here, so nothing tracks this budget or stops the "
-                      "build. Run `spec-council guard install`, then restart Claude Code.")
+            if not as_json:
+                print(message)
+                if not guard.installed(repo.top):
+                    print("Warning: the budget guard is not installed here, so nothing tracks this budget or stops the "
+                          "build. Run `spec-council guard install`, then restart Claude Code.")
         else:
             repo, stem = bud.resolve(spec, args.spec)
             st = bud.refresh(repo, stem)
             if st is None:
-                print(f"{stem} has no budget. Set one with: spec-council budget {args.spec} --set <usd>")
+                if as_json:
+                    _emit("budget", {"file": str(args.spec), "id": spec.meta.get("id") or args.spec.stem,
+                                     "stem": stem, "state": "none", "guard_installed": guard.installed(repo.top)})
+                else:
+                    print(f"{stem} has no budget. Set one with: spec-council budget {args.spec} --set <usd>")
                 return 0
+        if as_json:
+            f = st.forecast
+            _emit("budget", {"file": str(args.spec), "id": spec.meta.get("id") or args.spec.stem, "stem": st.stem,
+                             "state": st.label, "budget_usd": round(st.amount, 6), "spent_usd": round(st.spend, 6),
+                             "forecast_usd": None if f.usd is None else round(f.usd, 6),
+                             "finished": sorted(f.finished), "requirements": len(st.budget["requirements"]),
+                             "branch": st.budget.get("branch"), "since": st.budget.get("since"),
+                             "stopped_at": st.budget["stops"][-1]["at"] if st.stopped else None,
+                             "guard_installed": guard.installed(repo.top), "message": message})
+            return 0
         print(bud.report(st))
     except bud.Unavailable as e:
+        if as_json:
+            _emit("error", {"command": "budget", "error": f"tracking unavailable: {e}", "code": "unavailable"})
+            return 1
         print(f"State: tracking unavailable: {e}.\nTo repair it, set the budget again: "
               f"spec-council budget {args.spec} --set <usd>")
         return 1
@@ -368,8 +395,77 @@ def cmd_guard(args) -> int:
         print(json.dumps(guard.hook_main(args.event, sys.stdin.read())))
     elif args.action == "statusline":
         print(guard.statusline(sys.stdin.read(), args.wrap))
+    elif args.action == "status":
+        top = bud_top(Path.cwd())
+        if getattr(args, "json", False):
+            _emit("guard", {"action": "status", "installed": guard.installed(top), "repository": str(top)})
+        else:
+            print("installed" if guard.installed(top) else "not installed")
     else:
-        print(guard.install(Path.cwd()) if args.action == "install" else guard.uninstall(Path.cwd()))
+        message = guard.install(Path.cwd()) if args.action == "install" else guard.uninstall(Path.cwd())
+        if getattr(args, "json", False):
+            top = bud_top(Path.cwd())
+            _emit("guard", {"action": args.action, "installed": guard.installed(top), "repository": str(top),
+                            "message": message})
+        else:
+            print(message)
+    return 0
+
+
+def bud_top(cwd: Path) -> Path:
+    from . import budget as bud
+
+    repo = bud.find_repo(cwd)
+    if repo is None:
+        raise ValueError(f"{cwd} is not in a git repository")
+    return repo.top
+
+
+def cmd_answer(args) -> int:
+    from .council import load_editor
+    from .draft import DraftError, open_questions, revise
+
+    spec_path = args.spec
+    _load(spec_path)
+    text = spec_path.read_text(encoding="utf-8")
+    raw = sys.stdin.read() if str(args.answers) == "-" else Path(args.answers).read_text(encoding="utf-8")
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise ValueError(f"--answers is not valid JSON: {e}") from e
+    if isinstance(data, dict):
+        pairs = [(str(q), str(a)) for q, a in data.items()]
+    elif isinstance(data, list) and all(isinstance(x, dict) for x in data):
+        pairs = [(str(x.get("question", "")), str(x.get("answer", ""))) for x in data]
+    else:
+        raise ValueError('--answers must be [{"question": ..., "answer": ...}] or {"question": "answer"}')
+    pairs = [(q.strip(), a.strip()) for q, a in pairs if a.strip()]
+    try:
+        result = revise(text, pairs, load_editor(args.config))
+    except DraftError as e:
+        failed = Path("runs") / f"answer-failed-{datetime.now().strftime('%Y%m%d-%H%M%S')}.md"
+        failed.parent.mkdir(parents=True, exist_ok=True)
+        failed.write_text(e.answer, encoding="utf-8")
+        if args.json:
+            _emit("error", {"command": "answer", "error": "The revised spec still has problems after one repair.",
+                            "code": "draft_failed", "problems": e.found, "saved": str(failed),
+                            "usage": e.usage.as_dict()})
+            return 1
+        print(f"Error: {e}\nThe last answer is in {failed}; {spec_path} was not changed.", file=sys.stderr)
+        return 1
+    spec_path.write_text(result.text, encoding="utf-8")
+    spec = specfmt.parse(result.text)
+    left = open_questions(result.text)
+    if args.json:
+        _emit("answer", {"file": str(spec_path), "id": spec.meta.get("id"), "status": spec.status,
+                         "version": spec.version, "answered": len(pairs),
+                         "requirements": [{"id": r.id, "text": r.text, "criteria": r.criteria}
+                                          for r in spec.requirements],
+                         "open_questions": left, "attempts": result.attempts, "usage": result.usage.as_dict()})
+        return 0
+    print(f"Updated {spec_path}: {len(pairs)} answer(s) applied, {len(spec.requirements)} requirement(s), "
+          f"{len(left)} open question(s) left.")
+    print(f"Cost: {result.usage.summary()}", file=sys.stderr)
     return 0
 
 
@@ -502,32 +598,6 @@ def cmd_benchmark(args) -> int:
     return 0
 
 
-def cmd_serve(args) -> int:
-    from .server import is_loopback, make_server
-
-    project = args.project.resolve()
-    if not project.is_dir():
-        raise ValueError(f"{project} is not a folder")
-    if not is_loopback(args.host):
-        print(f"Warning: listening on {args.host}, so anyone who can reach this machine on port {args.port} "
-              "can read this project's specs and costs. Use the default 127.0.0.1 unless you mean that.",
-              file=sys.stderr)
-    try:
-        server = make_server(project, args.host, args.port, args.noetivus)
-    except OSError as e:
-        raise ValueError(f"cannot listen on {args.host}:{args.port}: {e.strerror or e}. Try another --port.") from e
-    host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
-    print(f"spec-council dashboard for {project}\n  http://{host}:{server.server_address[1]}/\n"
-          "Read-only. Press Ctrl+C to stop.", file=sys.stderr)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nStopped.", file=sys.stderr)
-    finally:
-        server.server_close()
-    return 0
-
-
 def cmd_specs(args) -> int:
     from .inventory import list_specs
 
@@ -613,7 +683,7 @@ def cmd_mcp(args) -> int:
     return serve(args.root, args.config)
 
 
-COMMANDS = {"budget": cmd_budget, "guard": cmd_guard, "draft": cmd_draft, "estimate": cmd_estimate, "actual": cmd_actual, "mcp": cmd_mcp, "benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check, "specs": cmd_specs, "show": cmd_show, "calibration": cmd_calibration, "serve": cmd_serve}
+COMMANDS = {"budget": cmd_budget, "guard": cmd_guard, "draft": cmd_draft, "answer": cmd_answer, "estimate": cmd_estimate, "actual": cmd_actual, "mcp": cmd_mcp, "benchmark": cmd_benchmark, "new": cmd_new, "lint": cmd_lint, "review": cmd_review, "lock": cmd_lock, "check": cmd_check, "specs": cmd_specs, "show": cmd_show, "calibration": cmd_calibration}
 
 
 if __name__ == "__main__":

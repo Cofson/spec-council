@@ -1,7 +1,7 @@
 """What spec-council knows about a project, as plain data.
 
-Used by the JSON commands (`specs`, `show`, `calibration`) that apps build on,
-and by the built-in dashboard. Read-only.
+Used by the JSON commands (`specs`, `show`, `calibration`) that apps such as
+the Noetivus app build on. Read-only.
 """
 
 from __future__ import annotations

@@ -242,6 +242,8 @@ class MockProvider(Provider):
             return _mock_check(prompt)
         if "You write a specification from a plain-English description" in system:
             return _mock_draft(prompt)
+        if "You revise a draft specification using the user's answers" in system:
+            return _mock_revise(prompt)
         if "You estimate how much work a coding agent" in system:
             return _mock_sizes(prompt)
         round_no = _extract_round(prompt)
@@ -302,6 +304,23 @@ def _mock_draft(prompt: str) -> str:
                      for i, x in enumerate(sentences, 1))
     return (f"# {title}\n\n## Goal\n{desc}\n\n## Non-goals\n- Anything the description does not mention.\n\n"
             f"## Requirements\n{reqs}\n\n## Open questions\n- None.\n")
+
+
+def _mock_revise(prompt: str) -> str:
+    """Each answer becomes a new requirement; answered questions leave Open questions."""
+    import re
+
+    body = prompt.split("<spec>", 1)[1].split("</spec>", 1)[0].strip()
+    qa = prompt.split("<answers>", 1)[1].split("</answers>", 1)[0]
+    pairs = re.findall(r"^Q: (.*)\nA: (.*)$", qa, flags=re.MULTILINE)
+    head, _, rest = body.partition("## Open questions")
+    last = max([int(n) for n in re.findall(r"REQ-(\d+):", head)] or [0])
+    new = "".join(f"- REQ-{last + i:03d}: {a.strip().rstrip('.')}.\n  - Decided: {q.strip()}\n"
+                  for i, (q, a) in enumerate(pairs, 1))
+    answered = {q.strip() for q, _ in pairs}
+    left = [l for l in rest.splitlines() if l.startswith("- ") and l[2:].strip() not in answered
+            and l[2:].strip().lower() not in ("none.", "none")]
+    return head.rstrip() + "\n" + new + "\n## Open questions\n" + ("\n".join(left) if left else "- None.") + "\n"
 
 
 def _mock_sizes(prompt: str) -> str:
