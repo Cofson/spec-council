@@ -10,6 +10,10 @@ Spec-first workflow for coding agents. Describe what to build in plain English (
 
 **Status:** early (0.x). Estimates are calibrated for Claude Code only; reviews and checks also run from other MCP clients.
 
+![Result of spec-council check: two requirements covered, two partial, one missing, and three changes the spec did not ask for](docs/images/check.png)
+
+*Findings of a [real run](docs/real-run.md) after the code was broken on purpose. All three broken requirements were caught.*
+
 ```mermaid
 flowchart LR
     A[draft: plain English<br/>or new: template] --> B[review: agents critique,<br/>editor proposes revision]
