@@ -2,14 +2,18 @@
 
 All notable changes to spec-council. Versions follow [semantic versioning](https://semver.org/); the plugin, the Python package and the release tags always carry the same version.
 
-## Unreleased
+## [0.12.1] - 2026-12-27
 
 ### Changed
 - Example configurations use current models. `gemini-2.0-flash` has been shut down and `gpt-4o` is being retired.
 - Anthropic API calls allow 16,000 output tokens instead of 4,096, because current Claude models think before they answer and that counts toward the limit.
 
 ### Added
-- SECURITY.md and CONTRIBUTING.md.
+- SECURITY.md and CONTRIBUTING.md, issue and pull request templates.
+- README shows the findings of the documented real run.
+
+### Fixed
+- The package metadata uses the current license format, so installs no longer give a deprecation warning.
 
 ## [0.12.0] - 2026-12-26
 
