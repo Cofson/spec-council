@@ -22,7 +22,7 @@ body:
     id: versions
     attributes:
       label: "spec-council version, Python version and provider"
-      placeholder: "spec-council 0.12.0, Python 3.12, Claude Code CLI"
+      placeholder: "spec-council 0.12.1, Python 3.12, Claude Code CLI"
     validations:
       required: true
   - type: textarea
