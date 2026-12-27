@@ -1,0 +1,32 @@
+name: Bug or wrong result
+description: Something failed, or spec-council reported something that is not right
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not paste API keys, private code or private specs. A small invented example is best."
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Command you ran"
+      placeholder: "spec-council check specs/x.md"
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: "spec-council version, Python version and provider"
+      placeholder: "spec-council 0.12.0, Python 3.12, Claude Code CLI"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or error message
+      render: text
